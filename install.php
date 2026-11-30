@@ -1,7 +1,8 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-4 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-7 */
 define('INSTALLING', true);
 require __DIR__ . '/lib.php';
+if (!COOKIES_OK) need_cookies();
 
 function mk_pdo(array $d): PDO {
     return new PDO("mysql:host={$d['host']};" . ($d['port'] !== '' ? "port={$d['port']};" : '') . "dbname={$d['name']};charset=utf8mb4", $d['user'], $d['pass'],
@@ -28,7 +29,7 @@ function create_tables(): void {
         "CREATE TABLE IF NOT EXISTS reg_sessions (id INT AUTO_INCREMENT PRIMARY KEY, event_id INT NOT NULL, no TINYINT NOT NULL, name VARCHAR(100) NOT NULL DEFAULT '', capacity INT NOT NULL DEFAULT 0, UNIQUE KEY ev_no (event_id,no)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
         "CREATE TABLE IF NOT EXISTS reg_entries (id INT AUTO_INCREMENT PRIMARY KEY, event_id INT NOT NULL, session_id INT NOT NULL, firstname VARCHAR(60) NOT NULL, lastname VARCHAR(60) NOT NULL, sex TINYINT NOT NULL, dob DATE NULL, club VARCHAR(100) NOT NULL DEFAULT '', license VARCHAR(25) NOT NULL DEFAULT '', email VARCHAR(150) NOT NULL, division VARCHAR(10) NOT NULL, class VARCHAR(10) NOT NULL, paid TINYINT NOT NULL DEFAULT 0, paid_at DATETIME NULL, en_id INT NULL, created DATETIME DEFAULT CURRENT_TIMESTAMP, KEY ses (session_id), KEY ev (event_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
     ] as $sql) db()->exec($sql);
-    unset($_SESSION['schema_v']); ensure_schema();
+    unset($_SESSION['schema_v']); @unlink(schema_marker()); ensure_schema();
 }
 
 // ---- Zustand ermitteln ---------------------------------------------------------

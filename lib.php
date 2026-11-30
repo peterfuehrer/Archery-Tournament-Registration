@@ -1,6 +1,6 @@
 <?php
 /*
- * Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – Version 2026.11.30-4
+ * Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – Version 2026.11.30-7
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -10,7 +10,7 @@
  */
 declare(strict_types=1);
 // Copyright (C) 2026 Peter Führer – nur als Vermerk im Quelltext, wird nicht auf den Seiten angezeigt.
-const APP_VERSION = '2026.11.30-4';
+const APP_VERSION = '2026.11.30-7';
 // Konfiguration (enthält die Datenbank-Zugangsdaten): bevorzugt außerhalb des Web-Ordners, sonst config.php im Plattform-Ordner
 function config_file(): ?string {
     foreach ([(string)getenv('ANMELDUNG_CONFIG'), dirname(__DIR__) . '/anmeldung-config-' . substr(md5(__DIR__), 0, 8) . '.php', __DIR__ . '/config.php'] as $p)
@@ -32,18 +32,30 @@ set_exception_handler(function (Throwable $x) {
     echo '<!doctype html><meta charset="utf-8"><p style="font:16px sans-serif;padding:1rem">' . t('Es ist ein Fehler aufgetreten.')
        . (!empty($CFG['debug']) ? '<br><code>' . htmlspecialchars($x->getMessage()) . '</code>' : ' ' . t('Bitte später erneut versuchen.')) . '</p>';
 });
-session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS'])]);
-session_start();
+// Cookies (Sitzung, Sprache) nur nach Zustimmung (cookie_consent=1). Abgelehnt oder noch offen: keine Sitzung, keine weiteren Cookies.
+define('COOKIES_OK', ($_COOKIE['cookie_consent'] ?? '') === '1');
+if (COOKIES_OK) {
+    session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS'])]);
+    session_start();
+} else {
+    $_SESSION = [];
+    foreach ([session_name(), 'lang'] as $ck) if (isset($_COOKIE[$ck])) setcookie($ck, '', ['expires' => 1, 'path' => '/']);   // frühere Cookies entfernen
+}
 
 // ---- Sprache (Deutsch = Originaltext, Englisch über lang_en.php) -------------------------
 function lang(): string {
     static $l = null;
     if ($l !== null) return $l;
-    if (isset($_GET['lang']) && in_array($_GET['lang'], ['de', 'en'], true)) {
-        $_SESSION['lang'] = $_GET['lang'];
-        setcookie('lang', $_GET['lang'], ['expires' => time() + 31536000, 'path' => '/', 'samesite' => 'Lax', 'httponly' => true]);
+    $g = (string)($_GET['lang'] ?? '');
+    if (COOKIES_OK) {
+        if (in_array($g, ['de', 'en'], true)) {
+            $_SESSION['lang'] = $g;
+            setcookie('lang', $g, ['expires' => time() + 31536000, 'path' => '/', 'samesite' => 'Lax', 'httponly' => true]);
+        }
+        $l = (string)($_SESSION['lang'] ?? ($_COOKIE['lang'] ?? 'de'));
+    } else {                                                                      // ohne Cookies: nur Adresszeile (?lang=) bzw. Browsersprache, nichts wird gespeichert
+        $l = in_array($g, ['de', 'en'], true) ? $g : (stripos((string)($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? ''), 'en') === 0 ? 'en' : 'de');
     }
-    $l = (string)($_SESSION['lang'] ?? ($_COOKIE['lang'] ?? 'de'));
     return $l = in_array($l, ['de', 'en'], true) ? $l : 'de';
 }
 function tl(string $lang, string $de, ...$args): string {
@@ -68,10 +80,15 @@ function db(): PDO {
 }
 function q(string $sql, array $p = []): PDOStatement { $s = db()->prepare($sql); $s->execute($p); return $s; }
 function e($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
-function csrf(): string { return $_SESSION['t'] ??= bin2hex(random_bytes(16)); }
+function csrf(): string {
+    if (COOKIES_OK) return $_SESSION['t'] ??= bin2hex(random_bytes(16));
+    return hash_hmac('sha256', 'form|' . date('Y-m-d'), secret_key());              // ohne Cookies: tagesgültiges, serverseitig signiertes Token
+}
 function tf(): string { return '<input type="hidden" name="_t" value="' . csrf() . '">'; }
 function post_guard(): void {
-    if (!hash_equals(csrf(), (string)($_POST['_t'] ?? ''))) { http_response_code(400); exit(t('Ungültiges Formular-Token. Seite neu laden.')); }
+    $t = (string)($_POST['_t'] ?? '');
+    $ok = hash_equals(csrf(), $t) || (!COOKIES_OK && hash_equals(hash_hmac('sha256', 'form|' . date('Y-m-d', time() - 86400), secret_key()), $t));
+    if (!$ok) { http_response_code(400); exit(t('Ungültiges Formular-Token. Seite neu laden.')); }
 }
 function flash(string $m, string $type = 'ok'): void { $_SESSION['fl'][] = [$type, $m]; }
 function show_flash(): void {
@@ -85,8 +102,9 @@ function fmt_date($d): string {
 }
 
 // ---- Schema (Updates laufen automatisch) -----------------------------------
+function schema_marker(): string { global $CFG; return sys_get_temp_dir() . '/atr_schema19_' . substr(md5(__DIR__ . json_encode($CFG['db'] ?? [])), 0, 16); }
 function ensure_schema(): void {
-    if (($_SESSION['schema_v'] ?? 0) === 19) return;
+    if (($_SESSION['schema_v'] ?? 0) === 19 || (!COOKIES_OK && is_file(schema_marker()))) return;
     try {
         $db = db();
         $db->exec("CREATE TABLE IF NOT EXISTS reg_settings (k VARCHAR(40) PRIMARY KEY, v TEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
@@ -156,6 +174,7 @@ function ensure_schema(): void {
         $db->exec("UPDATE reg_events SET kind='team' WHERE team_reg=1 AND kind='normal'");
         $db->exec("UPDATE reg_events SET team_reg=0 WHERE team_reg=1");
         $_SESSION['schema_v'] = 19;
+        if (!COOKIES_OK) @file_put_contents(schema_marker(), '19');
     } catch (Throwable $x) { error_log('[anmeldung] Schema: ' . $x->getMessage()); }
 }
 function setting(string $k): string {
@@ -236,7 +255,15 @@ function flag_svg(string $c): string {      // DE = österreichische Flagge, EN 
     if ($c === 'at') return '<svg class="flag" viewBox="0 0 9 6" width="30" height="20" aria-hidden="true"><rect width="9" height="6" fill="#ed2939"/><rect y="2" width="9" height="2" fill="#fff"/></svg>';
     return '<svg class="flag" viewBox="0 0 60 30" width="40" height="20" aria-hidden="true"><clipPath id="ukS"><path d="M0,0 v30 h60 v-30 z"/></clipPath><clipPath id="ukT"><path d="M30,15 h30 v15 z v15 h-30 z h-30 v-15 z v-15 h30 z"/></clipPath><g clip-path="url(#ukS)"><path d="M0,0 v30 h60 v-30 z" fill="#012169"/><path d="M0,0 L60,30 M60,0 L0,30" stroke="#fff" stroke-width="6"/><path d="M0,0 L60,30 M60,0 L0,30" clip-path="url(#ukT)" stroke="#c8102e" stroke-width="4"/><path d="M30,0 v30 M0,15 h60" stroke="#fff" stroke-width="10"/><path d="M30,0 v30 M0,15 h60" stroke="#c8102e" stroke-width="6"/></g></svg>';
 }
-function is_public_page(): bool { return basename((string)($_SERVER['SCRIPT_NAME'] ?? '')) !== 'admin.php'; }
+function is_public_page(): bool { return basename((string)($_SERVER['SCRIPT_NAME'] ?? '')) !== 'admin.php' || !empty($GLOBALS['cookiebar_force']); }
+// Mitarbeiter-Bereich und Installation brauchen Cookies (Sitzung): ohne Zustimmung nur Hinweis mit Akzeptieren/Ablehnen
+function need_cookies(): never {
+    $GLOBALS['cookiebar_force'] = true;
+    page_head(t('Cookies erforderlich'));
+    echo '<div class="box"><p class="msg err">' . e(t('Dieser Bereich benötigt Cookies (Sitzung). Bitte akzeptieren Sie Cookies, um fortzufahren.')) . '</p></div>';
+    page_foot();
+    exit;
+}
 function page_head(string $title, string $nav = '', ?string $logo = null): void {
     $sw = '<div class="lang" role="group" aria-label="Sprache / Language">'
         . '<a href="' . e(lang_url('de')) . '" lang="de" hreflang="de" title="Deutsch" aria-label="Deutsch"' . (lang() === 'de' ? ' class="on" aria-current="true"' : '') . '>' . flag_svg('at') . '</a>'
@@ -261,14 +288,18 @@ function page_foot(): void {
        . ($osi !== '' ? '<p class="tm">' . e(t('OSI Approved License® – Das OSI-Logo ist eine Marke der Open Source Initiative. Dieses Projekt ist nicht mit der OSI verbunden und wird von ihr nicht unterstützt.')) . '</p>' : '') . '</div></div></footer>';
     if ($pub) {
         echo '<div id="cookiebar" class="cookiebar" role="dialog" aria-modal="false" aria-labelledby="cb-t" hidden><div class="cookiebar-in"><div class="cb-text"><strong id="cb-t">' . e(t('Cookies und Datenschutz')) . '</strong>'
-           . '<p>' . str_replace('%s', '<a href="datenschutz.php">' . e(t('Datenschutzerklärung')) . '</a>', e(t('Diese Website verwendet ausschließlich technisch notwendige Cookies (Sitzung, Sprache, Hinweis-Bestätigung). Es gibt keine Tracking-, Analyse- oder Werbe-Cookies und keine Einbindung externer Dienste. Details in der %s.'))) . '</p>'
+           . '<p>' . str_replace('%s', '<a href="datenschutz.php">' . e(t('Datenschutzerklärung')) . '</a>', e(t('Mit Ihrer Zustimmung speichern wir Cookies für Sitzung und Sprache. Wenn Sie ablehnen, werden dafür keine Cookies gesetzt: Die Turnier-Anmeldung funktioniert weiterhin, die Sprachwahl wird aber nicht gespeichert und der Zugang für Mitarbeitende (Backend) ist nicht möglich. Ihre Entscheidung wird in einem Cookie (cookie_consent) gespeichert. Es gibt keine Tracking-, Analyse- oder Werbe-Cookies und keine Einbindung externer Dienste. Details in der %s.'))) . '</p>'
            . '<details><summary>' . e(t('Welche Cookies werden gesetzt?')) . '</summary><div class="scroll"><table><thead><tr><th>' . e(t('Name')) . '</th><th>' . e(t('Zweck')) . '</th><th>' . e(t('Dauer')) . '</th></tr></thead><tbody>'
-           . '<tr><td>PHPSESSID</td><td>' . e(t('Sitzung, Schutz vor Formularmissbrauch (notwendig)')) . '</td><td>' . e(t('bis zum Schließen des Browsers')) . '</td></tr>'
-           . '<tr><td>lang</td><td>' . e(t('gewählte Sprache (notwendig)')) . '</td><td>' . e(t('12 Monate')) . '</td></tr>'
-           . '<tr><td>cookie_consent</td><td>' . e(t('Bestätigung dieses Hinweises (notwendig)')) . '</td><td>' . e(t('12 Monate')) . '</td></tr></tbody></table></div></details></div>'
-           . '<div class="cb-btns"><button type="button" id="cookie-ok">' . e(t('Verstanden')) . '</button><a href="datenschutz.php">' . e(t('Datenschutzerklärung')) . '</a></div></div></div>'
-           . '<script>(function(){var b=document.getElementById("cookiebar");if(!b)return;function has(){return document.cookie.split("; ").some(function(c){return c.indexOf("cookie_consent=")===0})}'
-           . 'if(!has())b.hidden=false;document.getElementById("cookie-ok").addEventListener("click",function(){document.cookie="cookie_consent=1; Max-Age=31536000; Path=/; SameSite=Lax"+(location.protocol==="https:"?"; Secure":"");b.hidden=true});'
+           . '<tr><td>PHPSESSID</td><td>' . e(t('Sitzung, Schutz vor Formularmissbrauch (nur mit Zustimmung)')) . '</td><td>' . e(t('bis zum Schließen des Browsers')) . '</td></tr>'
+           . '<tr><td>lang</td><td>' . e(t('gewählte Sprache (nur mit Zustimmung)')) . '</td><td>' . e(t('12 Monate')) . '</td></tr>'
+           . '<tr><td>cookie_consent</td><td>' . e(t('Ihre Entscheidung: Zustimmung oder Ablehnung')) . '</td><td>' . e(t('12 Monate')) . '</td></tr></tbody></table></div></details></div>'
+           . '<div class="cb-btns"><button type="button" id="cookie-ok">' . e(t('Akzeptieren')) . '</button><button type="button" id="cookie-no">' . e(t('Ablehnen')) . '</button><a href="datenschutz.php">' . e(t('Datenschutzerklärung')) . '</a></div></div></div>'
+           . '<script>(function(){var b=document.getElementById("cookiebar");if(!b)return;'
+           . 'function get(){var m=document.cookie.match(/(?:^|; )cookie_consent=([01])/);return m?m[1]:null}'
+           . 'function set(v){document.cookie="cookie_consent="+v+"; Max-Age=31536000; Path=/; SameSite=Lax"+(location.protocol==="https:"?"; Secure":"");location.replace(location.href)}'
+           . 'if(get()===null)b.hidden=false;'
+           . 'document.getElementById("cookie-ok").addEventListener("click",function(){set("1")});'
+           . 'document.getElementById("cookie-no").addEventListener("click",function(){set("0")});'
            . 'var o=document.getElementById("cookie-open");if(o)o.addEventListener("click",function(e){e.preventDefault();b.hidden=false})})();</script>';
     }
     echo '</body></html>';
@@ -415,28 +446,36 @@ function delete_upload(?string $name): void {
 }
 
 // ---- Sicheres HTML (Impressum, Zusatztexte): Nur harmlose Tags, keine Skripte/Attribute -------------------
-// Einfaches Markdown -> HTML (alles wird zuerst maskiert, nur sichere Links): **fett**, *kursiv*, [Text](URL), E-Mail/URL automatisch, # Überschriften, - Listen, 1. Listen, > Zitat, | Tabellen, ---
+// Einfaches Markdown -> HTML (alles wird zuerst maskiert, nur sichere Links): **fett**, *kursiv*, [Text](URL), <https://...>, <mail@...>, E-Mail/URL automatisch,
+// # Überschriften, - Listen, 1. Listen, > Zitat, | Tabellen, ---, \* Zeichen maskieren; jeder Zeilenumbruch bleibt ein harter Umbruch
 function md_inline(string $s): string {
     $s = e($s); $ph = [];
     $hold = function (string $html) use (&$ph): string { $k = "\x01" . count($ph) . "\x02"; $ph[$k] = $html; return $k; };
+    $a = fn(string $u, string $txt): string => '<a href="' . e($u) . '" rel="noopener noreferrer"' . (stripos($u, 'http') === 0 ? ' target="_blank"' : '') . '>' . $txt . '</a>';
+    $s = preg_replace_callback('/\\\\([\\\\`*_{}\[\]()#+.!|~-])/', fn($m) => $hold($m[1]), $s);
+    $s = preg_replace_callback('/&lt;((?:https?:\/\/|mailto:)\S*?)&gt;/i', fn($m) => $hold($a(html_entity_decode($m[1], ENT_QUOTES, 'UTF-8'), $m[1])), $s);
+    $s = preg_replace_callback('/&lt;([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})&gt;/', fn($m) => $hold('<a href="mailto:' . $m[1] . '">' . $m[1] . '</a>'), $s);
     $s = preg_replace('/\*\*(?=\S)(.+?)(?<=\S)\*\*/u', '<strong>$1</strong>', $s);
     $s = preg_replace('/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/u', '<em>$1</em>', $s);
-    $s = preg_replace_callback('/\[([^\]]+)\]\(([^)\s]+)\)/u', function ($m) use ($hold) {
+    $s = preg_replace_callback('/\[([^\]]+)\]\(([^)\s]+)\)/u', function ($m) use ($hold, $a) {
         $u = html_entity_decode($m[2], ENT_QUOTES, 'UTF-8');
         if (!preg_match('~^(https?://|mailto:|tel:|/|#)~i', $u)) return $m[0];
-        return $hold('<a href="' . e($u) . '" rel="noopener noreferrer"' . (stripos($u, 'http') === 0 ? ' target="_blank"' : '') . '>' . $m[1] . '</a>');
+        return $hold($a($u, $m[1]));
     }, $s);
-    $s = preg_replace_callback('~(?<![\w"=/>])(https?://[^\s<]*[^\s<.,;:!?)])~i', function ($m) use ($hold) {
-        return $hold('<a href="' . $m[1] . '" rel="noopener noreferrer" target="_blank">' . $m[1] . '</a>');
-    }, $s);
+    $s = preg_replace_callback('~(?<![\w"=/>])(https?://[^\s<]*[^\s<.,;:!?)])~i', fn($m) => $hold($a(html_entity_decode($m[1], ENT_QUOTES, 'UTF-8'), $m[1])), $s);
     $s = preg_replace('/(?<![\w@.])([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/', '<a href="mailto:$1">$1</a>', $s);
     return strtr($s, $ph);
 }
 function md_to_html(string $md): string {
     $lines = preg_split('/\R/u', trim($md)) ?: [];
-    $out = ''; $p = []; $list = ''; $tbl = []; $quote = [];
+    $out = ''; $p = []; $list = ''; $li = []; $gap = false; $tbl = []; $quote = [];
     $endP = function () use (&$p, &$out) { if ($p) { $out .= '<p>' . implode('<br>', array_map('md_inline', $p)) . '</p>'; $p = []; } };
-    $endL = function () use (&$list, &$out) { if ($list !== '') { $out .= '</' . $list . '>'; $list = ''; } };
+    $endL = function () use (&$list, &$li, &$out) {
+        if ($list === '') return;
+        $out .= '<' . $list . '>';
+        foreach ($li as $x) $out .= '<li>' . implode('<br>', array_map('md_inline', $x)) . '</li>';
+        $out .= '</' . $list . '>'; $list = ''; $li = [];
+    };
     $endQ = function () use (&$quote, &$out) { if ($quote) { $out .= '<blockquote>' . md_to_html(implode("\n", $quote)) . '</blockquote>'; $quote = []; } };
     $endT = function () use (&$tbl, &$out) {
         if (!$tbl) return;
@@ -450,20 +489,25 @@ function md_to_html(string $md): string {
         }
         $out .= '</table>'; $tbl = [];
     };
+    $isItem = fn(string $t): bool => (bool)preg_match('/^\s*([-*+]|\d+[.)])\s+\S/u', $t);
+    $isBlock = fn(string $t): bool => (bool)preg_match('/^\s*(>|\||#{1,6}\s)/u', $t) || (bool)preg_match('/^\s*([-*_])(\s*\1){2,}\s*$/', $t);
     foreach ($lines as $ln) {
-        $t = rtrim($ln);
-        if (trim($t) === '') { $endP(); $endL(); $endT(); $endQ(); continue; }
+        $t = rtrim((string)preg_replace('/\\\\$/', '', rtrim($ln)));                 // Backslash am Zeilenende (harter Umbruch) entfernen
+        if (trim($t) === '') { $endP(); $endT(); $endQ(); if ($list !== '') $gap = true; continue; }
+        $was = $gap; $gap = false;
+        if ($list !== '' && !$isItem($t) && !$isBlock($t) && (!$was || preg_match('/^\s{2,}\S/', $t))) { $li[count($li) - 1][] = trim($t); continue; }   // Folgezeile eines Listenpunkts
+        if ($was && $list !== '' && !$isItem($t)) $endL();
         if (preg_match('/^\s*>\s?(.*)$/u', $t, $m)) { $endP(); $endL(); $endT(); $quote[] = $m[1]; continue; }
         $endQ();
         if (preg_match('/^\s*\|/', $t)) { $endP(); $endL(); $tbl[] = $t; continue; }
         $endT();
-        if (preg_match('/^(#{1,4})\s+(.+?)\s*#*$/u', $t, $m)) { $endP(); $endL(); $n = min(5, strlen($m[1]) + 2); $out .= "<h$n>" . md_inline($m[2]) . "</h$n>"; continue; }
+        if (preg_match('/^(#{1,6})\s+(.+?)\s*#*$/u', $t, $m)) { $endP(); $endL(); $n = min(5, strlen($m[1]) + 2); $out .= "<h$n>" . md_inline($m[2]) . "</h$n>"; continue; }
         if (preg_match('/^\s*([-*_])(\s*\1){2,}\s*$/', $t)) { $endP(); $endL(); $out .= '<hr>'; continue; }
-        if (preg_match('/^\s*([-*+]|\d+[.)])\s+(.+)$/u', $t, $m)) {
+        if (preg_match('/^\s*([-*+]|\d+[.)])\s+(\S.*)$/u', $t, $m)) {
             $tag = ctype_digit($m[1][0]) ? 'ol' : 'ul';
             $endP();
-            if ($list !== $tag) { $endL(); $out .= "<$tag>"; $list = $tag; }
-            $out .= '<li>' . md_inline($m[2]) . '</li>'; continue;
+            if ($list !== $tag) { $endL(); $list = $tag; }
+            $li[] = [$m[2]]; continue;
         }
         $endL();
         $p[] = trim($t);
@@ -475,7 +519,8 @@ function sanitize_html(string $html): string {
     $html = trim($html);
     if ($html === '') return '';
     $mail = fn(string $h) => preg_replace('/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/', '<a href="mailto:$1">$1</a>', $h);
-    if (!preg_match('~</?[a-z][^>]*>~i', $html)) return md_to_html($html);                      // reiner Text bzw. Markdown
+    $probe = (string)preg_replace('~<(?:https?://|mailto:)[^>\s]+>|<[^>\s@]+@[^>\s]+>~i', '', $html);   // Markdown-Autolinks zählen nicht als HTML
+    if (!preg_match('~</?[a-z][^>]*>~i', $probe)) return md_to_html($html);                       // reiner Text bzw. Markdown
     if (!class_exists('DOMDocument')) return nl2br(e(strip_tags($html)));
     $ok = ['p', 'br', 'a', 'strong', 'b', 'em', 'i', 'u', 'ul', 'ol', 'li', 'h2', 'h3', 'h4', 'h5', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'div', 'span', 'hr', 'small', 'address', 'blockquote', 'sup', 'sub'];
     $drop = ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'link', 'meta', 'svg', 'math', 'base'];

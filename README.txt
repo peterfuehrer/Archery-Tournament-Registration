@@ -1,5 +1,5 @@
 Turnier-Anmeldeplattform für ianseo / Tournament registration platform for ianseo
-Copyright (C) 2026 Peter Führer – Version 2026.11.30-4
+Copyright (C) 2026 Peter Führer – Version 2026.11.30-7
 
 Dieses Projekt ist freie Software und wird unter der GNU AGPLv3 veröffentlicht. Die AGPLv3 ist eine von der
 Open Source Initiative (OSI) anerkannte Lizenz; das Projekt entspricht den Kriterien der Open Source Definition. Lizenztext: Datei LICENSE.
@@ -37,7 +37,7 @@ STAMMDATEN-CSV (Backend -> Stammdaten): Lizenznummer; Vorname; Nachname; Vereins
 ANMELDUNGEN: Export/Import je Turnier (CSV, gleiches Format). Lizenzfreie Teilnahme (LL1, LL2 …) je Turnier aktivierbar. Ausländische Schützen: Haken im Formular, Land (IOC-Code).
 PAYPAL (optional): je Turnier "PayPal.Me-Name" und Startgeld – es wird nur ein Link angezeigt (keine Skripte, keine Cookies).
 SPRACHE: DE | EN (Flaggen rechts oben, auch im Backend). Übersetzungen: lang_en.php (öffentliche Seite) und lang_admin_en.php (Backend). Protokolleinträge, CSV-Spaltenköpfe des Anmelde-Exports und Mails an die Organisation bleiben deutsch.
-DATENSCHUTZ: datenschutz.php (DE/EN, österreichisches Recht), Cookie-Hinweis (nur technisch notwendige Cookies), Impressum und Datenschutz-Zusätze (Markdown, Text oder HTML). Bitte rechtlich prüfen lassen.
+DATENSCHUTZ: datenschutz.php zeigt ausschließlich den im Backend eingetragenen Text (kein Standardtext; Einstellungen -> Impressum und Datenschutz), Cookie-Hinweis mit Akzeptieren/Ablehnen (Cookies für Sitzung und Sprache nur nach Zustimmung; ohne Zustimmung keine Cookies – Anmeldung zu Turnieren funktioniert weiter, Backend und Installation brauchen Cookies), Impressum und Datenschutz-Zusätze (Markdown, Text oder HTML). Bitte rechtlich prüfen lassen.
 LIZENZHINWEIS im Footer: Text mit Link zur AGPLv3 (ohne Logo). Für das OSI-Logo die Datei von https://opensource.org/osi-logo-files herunterladen und als
   assets/osi-approved-license.svg (oder .png) ablegen; es erscheint dann im Footer (Hinweise zur Markennutzung: https://opensource.org/trademark-guidelines).
 QUELLCODE (AGPL §13): Footer-Link "Quellcode" (source.php, ZIP ohne config.php/Uploads) oder eigener Link unter Einstellungen.
@@ -91,7 +91,7 @@ MASTER DATA CSV: licence number; first name; last name; club number; club name; 
 Registrations: export/import per tournament (CSV). Licence-free participation (LL1, LL2 …) per tournament. Foreign archers: tick-box, country (IOC code).
 PayPal (optional): per tournament "PayPal.Me name" and entry fee – a plain link only (no scripts, no cookies).
 LANGUAGE: DE | EN (flags top right, also in the back office). Translations: lang_en.php (public site) and lang_admin_en.php (back office). Log entry details, CSV column headers of the registration export and mails to the organiser stay German.
-PRIVACY: datenschutz.php (DE/EN, Austrian law), cookie notice (technically necessary cookies only), legal notice and privacy additions (Markdown, plain text or HTML). Please have it reviewed legally.
+PRIVACY: datenschutz.php shows only the text entered in the back office (no default text; Settings -> Legal notice and privacy), cookie notice with Accept/Decline (session and language cookies only after consent; without consent no cookies – tournament registration keeps working, back office and installer need cookies), legal notice and privacy additions (Markdown, plain text or HTML). Please have it reviewed legally.
 LICENCE NOTICE in the footer: text with link to the AGPLv3 (no logo). For the OSI logo download the file from https://opensource.org/osi-logo-files and save it as
   assets/osi-approved-license.svg (or .png); it then appears in the footer (trademark guidelines: https://opensource.org/trademark-guidelines).
 SOURCE CODE (AGPL §13): footer link "Source code" (source.php, ZIP without config.php/uploads) or your own link under Settings.

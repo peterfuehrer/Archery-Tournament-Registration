@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-4 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-7 */
 // Englische Übersetzungen für das Backend (Schlüssel = deutscher Originaltext). / English translations for the backend.
 return [
     'Benutzername oder Passwort falsch.' => 'Wrong username or password.',
@@ -392,12 +392,10 @@ return [
     'nicht gefunden (oder nicht gültig)' => 'not found (or not valid)',
     'Impressum und Datenschutz' => 'Legal notice and privacy',
     'Impressum (Markdown, einfacher Text oder HTML – nicht gemischt; Skripte werden entfernt)' => 'Legal notice (Markdown, plain text or HTML – not mixed; scripts are removed)',
-    'Datenschutz: Verantwortlicher (Name, Anschrift, E-Mail, Telefon; leer = Impressum wird verwendet)' => 'Privacy: controller (name, address, e-mail, phone; empty = the legal notice is used)',
-    'Datenschutz: Hosting-Anbieter (optional)' => 'Privacy: hosting provider (optional)',
     'z. B. World4You Internet Services GmbH, Linz' => 'e.g. World4You Internet Services GmbH, Linz',
-    'Datenschutz: Ergänzende Hinweise (optional, Markdown oder HTML)' => 'Privacy: additional notes (optional, Markdown or HTML)',
+    'Datenschutzerklärung (vollständiger Text: Markdown, einfacher Text oder HTML – nicht gemischt; Zeilenumbrüche bleiben erhalten; wird allein angezeigt)' => 'Privacy notice (full text: Markdown, plain text or HTML – not mixed; line breaks are kept; shown on its own)',
     'Die Datenschutzerklärung (' => 'The privacy notice (',
-    ') liegt auf Deutsch und Englisch vor und folgt österreichischem Recht. Bitte vor dem Livebetrieb rechtlich prüfen lassen.' => ') is available in German and English and follows Austrian law. Please have it checked legally before going live.',
+    ') wird ausschließlich aus dem oben eingetragenen Text gebildet (kein Standardtext; derselbe Text für Deutsch und Englisch). Bitte vor dem Livebetrieb rechtlich prüfen lassen.' => ') is built solely from the text entered above (no default text; the same text for German and English). Please have it legally reviewed before going live.',
     'E-Mail-Server' => 'Mail server',
     'Versand aus' => 'Sending from',
     'Versand an' => 'Sending to',

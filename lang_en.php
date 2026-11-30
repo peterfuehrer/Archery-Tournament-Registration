@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-4 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-7 */
 // Englische Übersetzungen (Schlüssel = deutscher Originaltext). Fehlt ein Eintrag, wird der deutsche Text angezeigt.
 return [
     'Bitte einen Verein wählen (oder „Anderer Verein“).' => 'Please choose a club (or "Other club").',
@@ -111,6 +111,7 @@ return [
     'Impressum' => 'Legal notice',
     'Zur Anmeldung' => 'Back to registration',
     'Das Impressum wurde noch nicht hinterlegt.' => 'The legal notice has not been provided yet.',
+    'Die Datenschutzerklärung wurde noch nicht hinterlegt.' => 'The privacy notice has not been provided yet.',
     'Zum Inhalt springen' => 'Skip to content',
     'Cookie-Einstellungen' => 'Cookie settings',
     'Quellcode (GitHub)' => 'Source code (GitHub)',
@@ -127,6 +128,14 @@ return [
     '12 Monate' => '12 months',
     'Bestätigung dieses Hinweises (notwendig)' => 'confirmation of this notice (necessary)',
     'Verstanden' => 'Understood',
+    'Mit Ihrer Zustimmung speichern wir Cookies für Sitzung und Sprache. Wenn Sie ablehnen, werden dafür keine Cookies gesetzt: Die Turnier-Anmeldung funktioniert weiterhin, die Sprachwahl wird aber nicht gespeichert und der Zugang für Mitarbeitende (Backend) ist nicht möglich. Ihre Entscheidung wird in einem Cookie (cookie_consent) gespeichert. Es gibt keine Tracking-, Analyse- oder Werbe-Cookies und keine Einbindung externer Dienste. Details in der %s.' => 'With your consent we store cookies for session and language. If you decline, no such cookies are set: tournament registration still works, but your language choice is not saved and back-office access for staff is not possible. Your decision is stored in a cookie (cookie_consent). There are no tracking, analytics or advertising cookies and no external services. Details in the %s.',
+    'Akzeptieren' => 'Accept',
+    'Ablehnen' => 'Decline',
+    'Sitzung, Schutz vor Formularmissbrauch (nur mit Zustimmung)' => 'Session, protection against form abuse (with consent only)',
+    'gewählte Sprache (nur mit Zustimmung)' => 'chosen language (with consent only)',
+    'Ihre Entscheidung: Zustimmung oder Ablehnung' => 'Your decision: consent or refusal',
+    'Cookies erforderlich' => 'Cookies required',
+    'Dieser Bereich benötigt Cookies (Sitzung). Bitte akzeptieren Sie Cookies, um fortzufahren.' => 'This area needs cookies (session). Please accept cookies to continue.',
     'Ausschreibung (PDF)' => 'Tournament announcement (PDF)',
     'Ausschreibung online' => 'Tournament announcement online',
     'Datum' => 'Date',

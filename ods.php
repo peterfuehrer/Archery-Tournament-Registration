@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-4 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-7 */
 // Ergebnisliste als ODS-Tabelle: Daten direkt aus ianseo, Datei ohne Zusatzbibliothek (nur ZipArchive).
 // Result list as ODS spreadsheet: data straight from ianseo, file built without extra libraries (ZipArchive only).
 declare(strict_types=1);
