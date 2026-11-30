@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-3 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-4 */
 // Englische Übersetzungen für das Backend (Schlüssel = deutscher Originaltext). / English translations for the backend.
 return [
     'Benutzername oder Passwort falsch.' => 'Wrong username or password.',
@@ -391,11 +391,11 @@ return [
     'gefunden:' => 'found:',
     'nicht gefunden (oder nicht gültig)' => 'not found (or not valid)',
     'Impressum und Datenschutz' => 'Legal notice and privacy',
-    'Impressum (einfacher Text oder HTML: p, br, a, strong, em, ul/li, h3, table … ; Skripte werden entfernt)' => 'Legal notice (plain text or HTML: p, br, a, strong, em, ul/li, h3, table … ; scripts are removed)',
+    'Impressum (Markdown, einfacher Text oder HTML – nicht gemischt; Skripte werden entfernt)' => 'Legal notice (Markdown, plain text or HTML – not mixed; scripts are removed)',
     'Datenschutz: Verantwortlicher (Name, Anschrift, E-Mail, Telefon; leer = Impressum wird verwendet)' => 'Privacy: controller (name, address, e-mail, phone; empty = the legal notice is used)',
     'Datenschutz: Hosting-Anbieter (optional)' => 'Privacy: hosting provider (optional)',
     'z. B. World4You Internet Services GmbH, Linz' => 'e.g. World4You Internet Services GmbH, Linz',
-    'Datenschutz: Ergänzende Hinweise (optional, HTML erlaubt)' => 'Privacy: additional notes (optional, HTML allowed)',
+    'Datenschutz: Ergänzende Hinweise (optional, Markdown oder HTML)' => 'Privacy: additional notes (optional, Markdown or HTML)',
     'Die Datenschutzerklärung (' => 'The privacy notice (',
     ') liegt auf Deutsch und Englisch vor und folgt österreichischem Recht. Bitte vor dem Livebetrieb rechtlich prüfen lassen.' => ') is available in German and English and follows Austrian law. Please have it checked legally before going live.',
     'E-Mail-Server' => 'Mail server',

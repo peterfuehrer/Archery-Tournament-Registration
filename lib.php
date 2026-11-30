@@ -1,6 +1,6 @@
 <?php
 /*
- * Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – Version 2026.11.30-3
+ * Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – Version 2026.11.30-4
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -10,7 +10,7 @@
  */
 declare(strict_types=1);
 // Copyright (C) 2026 Peter Führer – nur als Vermerk im Quelltext, wird nicht auf den Seiten angezeigt.
-const APP_VERSION = '2026.11.30-3';
+const APP_VERSION = '2026.11.30-4';
 // Konfiguration (enthält die Datenbank-Zugangsdaten): bevorzugt außerhalb des Web-Ordners, sonst config.php im Plattform-Ordner
 function config_file(): ?string {
     foreach ([(string)getenv('ANMELDUNG_CONFIG'), dirname(__DIR__) . '/anmeldung-config-' . substr(md5(__DIR__), 0, 8) . '.php', __DIR__ . '/config.php'] as $p)
@@ -255,7 +255,7 @@ function page_foot(): void {
     $src = setting('source_url') !== '' ? setting('source_url') : (is_file(__DIR__ . '/source.php') ? 'source.php' : '');
     echo '</main><footer class="foot"><div class="foot-in"><div class="foot-l"><span class="ver">Version ' . APP_VERSION . (defined('ADMIN_VERSION') ? ' · admin.php ' . ADMIN_VERSION : '') . '</span>'
        . '<nav class="foot-nav"><a href="impressum.php">' . e(t('Impressum')) . '</a><a href="datenschutz.php">' . e(t('Datenschutzerklärung')) . '</a>'
-       . ($pub ? '<a href="#" id="cookie-open">' . e(t('Cookie-Einstellungen')) . '</a>' : '') . ($src !== '' ? '<a href="' . e($src) . '">' . e(t('Quellcode')) . '</a>' : '') . '</nav></div>'
+       . ($pub ? '<a href="#" id="cookie-open">' . e(t('Cookie-Einstellungen')) . '</a>' : '') . ($src !== '' ? '<a href="' . e($src) . '">' . e(t('Quellcode (GitHub)')) . '</a>' : '') . '</nav></div>'
        . '<div class="foot-r">' . ($osi !== '' ? '<div class="lic-logos">' . $osi . '</div>' : '')
        . '<p class="lic-line"><a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener license" title="GNU AGPLv3">' . e(t('Veröffentlicht unter der GNU AGPLv3')) . '</a></p>'
        . ($osi !== '' ? '<p class="tm">' . e(t('OSI Approved License® – Das OSI-Logo ist eine Marke der Open Source Initiative. Dieses Projekt ist nicht mit der OSI verbunden und wird von ihr nicht unterstützt.')) . '</p>' : '') . '</div></div></footer>';
@@ -415,11 +415,67 @@ function delete_upload(?string $name): void {
 }
 
 // ---- Sicheres HTML (Impressum, Zusatztexte): Nur harmlose Tags, keine Skripte/Attribute -------------------
+// Einfaches Markdown -> HTML (alles wird zuerst maskiert, nur sichere Links): **fett**, *kursiv*, [Text](URL), E-Mail/URL automatisch, # Überschriften, - Listen, 1. Listen, > Zitat, | Tabellen, ---
+function md_inline(string $s): string {
+    $s = e($s); $ph = [];
+    $hold = function (string $html) use (&$ph): string { $k = "\x01" . count($ph) . "\x02"; $ph[$k] = $html; return $k; };
+    $s = preg_replace('/\*\*(?=\S)(.+?)(?<=\S)\*\*/u', '<strong>$1</strong>', $s);
+    $s = preg_replace('/(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])/u', '<em>$1</em>', $s);
+    $s = preg_replace_callback('/\[([^\]]+)\]\(([^)\s]+)\)/u', function ($m) use ($hold) {
+        $u = html_entity_decode($m[2], ENT_QUOTES, 'UTF-8');
+        if (!preg_match('~^(https?://|mailto:|tel:|/|#)~i', $u)) return $m[0];
+        return $hold('<a href="' . e($u) . '" rel="noopener noreferrer"' . (stripos($u, 'http') === 0 ? ' target="_blank"' : '') . '>' . $m[1] . '</a>');
+    }, $s);
+    $s = preg_replace_callback('~(?<![\w"=/>])(https?://[^\s<]*[^\s<.,;:!?)])~i', function ($m) use ($hold) {
+        return $hold('<a href="' . $m[1] . '" rel="noopener noreferrer" target="_blank">' . $m[1] . '</a>');
+    }, $s);
+    $s = preg_replace('/(?<![\w@.])([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/', '<a href="mailto:$1">$1</a>', $s);
+    return strtr($s, $ph);
+}
+function md_to_html(string $md): string {
+    $lines = preg_split('/\R/u', trim($md)) ?: [];
+    $out = ''; $p = []; $list = ''; $tbl = []; $quote = [];
+    $endP = function () use (&$p, &$out) { if ($p) { $out .= '<p>' . implode('<br>', array_map('md_inline', $p)) . '</p>'; $p = []; } };
+    $endL = function () use (&$list, &$out) { if ($list !== '') { $out .= '</' . $list . '>'; $list = ''; } };
+    $endQ = function () use (&$quote, &$out) { if ($quote) { $out .= '<blockquote>' . md_to_html(implode("\n", $quote)) . '</blockquote>'; $quote = []; } };
+    $endT = function () use (&$tbl, &$out) {
+        if (!$tbl) return;
+        $rows = array_map(fn($l) => array_map('trim', explode('|', trim(trim($l), '|'))), $tbl);
+        $head = count($rows) > 1 && !array_filter($rows[1], fn($c) => !preg_match('/^:?-{2,}:?$/', $c));
+        $out .= '<table>';
+        foreach ($rows as $i => $cells) {
+            if ($head && $i === 1) continue;
+            $tag = $head && $i === 0 ? 'th' : 'td';
+            $out .= '<tr>' . implode('', array_map(fn($c) => "<$tag>" . md_inline($c) . "</$tag>", $cells)) . '</tr>';
+        }
+        $out .= '</table>'; $tbl = [];
+    };
+    foreach ($lines as $ln) {
+        $t = rtrim($ln);
+        if (trim($t) === '') { $endP(); $endL(); $endT(); $endQ(); continue; }
+        if (preg_match('/^\s*>\s?(.*)$/u', $t, $m)) { $endP(); $endL(); $endT(); $quote[] = $m[1]; continue; }
+        $endQ();
+        if (preg_match('/^\s*\|/', $t)) { $endP(); $endL(); $tbl[] = $t; continue; }
+        $endT();
+        if (preg_match('/^(#{1,4})\s+(.+?)\s*#*$/u', $t, $m)) { $endP(); $endL(); $n = min(5, strlen($m[1]) + 2); $out .= "<h$n>" . md_inline($m[2]) . "</h$n>"; continue; }
+        if (preg_match('/^\s*([-*_])(\s*\1){2,}\s*$/', $t)) { $endP(); $endL(); $out .= '<hr>'; continue; }
+        if (preg_match('/^\s*([-*+]|\d+[.)])\s+(.+)$/u', $t, $m)) {
+            $tag = ctype_digit($m[1][0]) ? 'ol' : 'ul';
+            $endP();
+            if ($list !== $tag) { $endL(); $out .= "<$tag>"; $list = $tag; }
+            $out .= '<li>' . md_inline($m[2]) . '</li>'; continue;
+        }
+        $endL();
+        $p[] = trim($t);
+    }
+    $endP(); $endL(); $endT(); $endQ();
+    return $out;
+}
 function sanitize_html(string $html): string {
     $html = trim($html);
     if ($html === '') return '';
     $mail = fn(string $h) => preg_replace('/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/', '<a href="mailto:$1">$1</a>', $h);
-    if (!preg_match('~</?[a-z][^>]*>~i', $html)) return $mail(nl2br(e($html)));                // reiner Text
+    if (!preg_match('~</?[a-z][^>]*>~i', $html)) return md_to_html($html);                      // reiner Text bzw. Markdown
     if (!class_exists('DOMDocument')) return nl2br(e(strip_tags($html)));
     $ok = ['p', 'br', 'a', 'strong', 'b', 'em', 'i', 'u', 'ul', 'ol', 'li', 'h2', 'h3', 'h4', 'h5', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'div', 'span', 'hr', 'small', 'address', 'blockquote', 'sup', 'sub'];
     $drop = ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'textarea', 'select', 'link', 'meta', 'svg', 'math', 'base'];

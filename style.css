@@ -1,4 +1,4 @@
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-3 + modern look */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-4 + modern look */
 :root{
   /* Farbschema / colour scheme: Petrol dunkel bis hell, Türkis als Akzent, Cloud White (die Namen midnight/navy/deep/electric bleiben aus Kompatibilität) / petrol from dark to light, turquoise as accent, cloud white (the names midnight/navy/deep/electric are kept for compatibility) */
   --midnight:#06343b;--navy:#0b4a54;--turq:#19d3c5;--deep:#005f6a;--electric:#0a7d8a;--cloud:#f2f7f8;
@@ -401,8 +401,5 @@ a.btn.ghost:hover{background:#eaf6f7;border-color:var(--electric);color:var(--de
 /* Backend: Link-Leiste als Buttons / admin link bar as buttons */
 .tbar{display:flex;flex-wrap:wrap;gap:.5rem;margin:.5rem 0 1rem}
 
-/* Footer-Links als Buttons, Grau wie der Seitenname im Header / footer links as buttons, grey like the site name in the header */
-.foot-nav{gap:.5rem}
-.foot-nav a,.foot .lic-line a{display:inline-flex;align-items:center;padding:.35rem .9rem;border:1px solid rgba(205,213,215,.45);border-radius:var(--r-s);background:rgba(255,255,255,.07);color:#cdd5d7;font-weight:550;line-height:1.3;transition:background .15s,border-color .15s}
-.foot-nav a:hover,.foot .lic-line a:hover{background:rgba(255,255,255,.16);border-color:#cdd5d7;color:#cdd5d7}
-.foot .lic-line{opacity:1;font-size:.92rem}
+/* Footer: Hover hellgrau statt dunklem Petrol / footer hover light grey instead of dark petrol */
+.foot a:hover{color:#cdd5d7;border-bottom-color:#cdd5d7}

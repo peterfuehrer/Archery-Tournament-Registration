@@ -1,6 +1,6 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-3 */
-const ADMIN_VERSION = '2026.11.30-3';
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-4 */
+const ADMIN_VERSION = '2026.11.30-4';
 require __DIR__ . '/lib.php';
 $p = (string)($_GET['p'] ?? 'events');
 if ($p === 'logout') { session_destroy(); go('admin.php'); }
@@ -1190,10 +1190,10 @@ if ($p === 'settings') {
     }
     echo '</div></details>';
     echo '<details class="sect"' . $so('legal') . ('><summary>' . t('Impressum und Datenschutz') . '</summary><div class="sect-body"><form method="post" class="box stack" style="max-width:none">') . tf() . '<input type="hidden" name="a" value="set_legal">'
-       . ('<label>' . t('Impressum (einfacher Text oder HTML: p, br, a, strong, em, ul/li, h3, table … ; Skripte werden entfernt)') . '<textarea name="impressum" rows="9">') . e(setting('impressum')) . '</textarea></label>'
+       . ('<label>' . t('Impressum (Markdown, einfacher Text oder HTML – nicht gemischt; Skripte werden entfernt)') . '<textarea name="impressum" rows="9">') . e(setting('impressum')) . '</textarea></label>'
        . ('<label>' . t('Datenschutz: Verantwortlicher (Name, Anschrift, E-Mail, Telefon; leer = Impressum wird verwendet)') . '<textarea name="privacy_controller" rows="4">') . e(setting('privacy_controller')) . '</textarea></label>'
        . ('<label>' . t('Datenschutz: Hosting-Anbieter (optional)') . '<input name="privacy_hosting" maxlength="300" value="') . e(setting('privacy_hosting')) . ('" placeholder="' . e(t('z. B. World4You Internet Services GmbH, Linz')) . '"></label>')
-       . ('<label>' . t('Datenschutz: Ergänzende Hinweise (optional, HTML erlaubt)') . '<textarea name="privacy_extra" rows="4">') . e(setting('privacy_extra')) . '</textarea></label>'
+       . ('<label>' . t('Datenschutz: Ergänzende Hinweise (optional, Markdown oder HTML)') . '<textarea name="privacy_extra" rows="4">') . e(setting('privacy_extra')) . '</textarea></label>'
        . ('<p class="info">' . t('Die Datenschutzerklärung (') . '<a href="datenschutz.php" target="_blank" rel="noopener">' . t('ansehen') . '</a>' . t(') liegt auf Deutsch und Englisch vor und folgt österreichischem Recht. Bitte vor dem Livebetrieb rechtlich prüfen lassen.') . '</p><button>' . t('Speichern') . '</button></form>');
 
     echo '</div></details>';

@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-3*/
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-4 */
 // Normalerweise erzeugt install.php diese Datei automatisch (grafischer Assistent). Manuell: als config.php speichern.
 // Mailserver, Impressum, Datenschutz und Logo werden im Backend unter "Einstellungen" gepflegt.
 return [

@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-3 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-4 */
 // Englische Übersetzungen (Schlüssel = deutscher Originaltext). Fehlt ein Eintrag, wird der deutsche Text angezeigt.
 return [
     'Bitte einen Verein wählen (oder „Anderer Verein“).' => 'Please choose a club (or "Other club").',
@@ -113,7 +113,7 @@ return [
     'Das Impressum wurde noch nicht hinterlegt.' => 'The legal notice has not been provided yet.',
     'Zum Inhalt springen' => 'Skip to content',
     'Cookie-Einstellungen' => 'Cookie settings',
-    'Quellcode' => 'Source code',
+    'Quellcode (GitHub)' => 'Source code (GitHub)',
     'Veröffentlicht unter der GNU AGPLv3' => 'Released under the GNU AGPLv3',
     'OSI Approved License® – Das OSI-Logo ist eine Marke der Open Source Initiative. Dieses Projekt ist nicht mit der OSI verbunden und wird von ihr nicht unterstützt.' => 'OSI Approved License® – The OSI logo trademark is the trademark of the Open Source Initiative. This project is not affiliated with or endorsed by the OSI.',
     'Cookies und Datenschutz' => 'Cookies and privacy',
