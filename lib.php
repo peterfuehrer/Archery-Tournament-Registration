@@ -1,6 +1,6 @@
 <?php
 /*
- * Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – Version 2026.11.15-16
+ * Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – Version 2026.11.30-3
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -10,7 +10,7 @@
  */
 declare(strict_types=1);
 // Copyright (C) 2026 Peter Führer – nur als Vermerk im Quelltext, wird nicht auf den Seiten angezeigt.
-const APP_VERSION = '2026.11.15-16';
+const APP_VERSION = '2026.11.30-3';
 // Konfiguration (enthält die Datenbank-Zugangsdaten): bevorzugt außerhalb des Web-Ordners, sonst config.php im Plattform-Ordner
 function config_file(): ?string {
     foreach ([(string)getenv('ANMELDUNG_CONFIG'), dirname(__DIR__) . '/anmeldung-config-' . substr(md5(__DIR__), 0, 8) . '.php', __DIR__ . '/config.php'] as $p)
@@ -29,8 +29,8 @@ date_default_timezone_set('Europe/Vienna');
 set_exception_handler(function (Throwable $x) {
     global $CFG; error_log('[anmeldung] ' . $x);
     http_response_code(500);
-    echo '<!doctype html><meta charset="utf-8"><p style="font:16px sans-serif;padding:1rem">Es ist ein Fehler aufgetreten.'
-       . (!empty($CFG['debug']) ? '<br><code>' . htmlspecialchars($x->getMessage()) . '</code>' : ' Bitte später erneut versuchen.') . '</p>';
+    echo '<!doctype html><meta charset="utf-8"><p style="font:16px sans-serif;padding:1rem">' . t('Es ist ein Fehler aufgetreten.')
+       . (!empty($CFG['debug']) ? '<br><code>' . htmlspecialchars($x->getMessage()) . '</code>' : ' ' . t('Bitte später erneut versuchen.')) . '</p>';
 });
 session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS'])]);
 session_start();
@@ -49,7 +49,7 @@ function lang(): string {
 function tl(string $lang, string $de, ...$args): string {
     static $en = null;
     $s = $de;
-    if ($lang === 'en') { $en ??= require __DIR__ . '/lang_en.php'; $s = $en[$de] ?? $de; }
+    if ($lang === 'en') { $en ??= (require __DIR__ . '/lang_admin_en.php') + (require __DIR__ . '/lang_en.php'); $s = $en[$de] ?? $de; }
     return $args ? vsprintf($s, $args) : $s;
 }
 function t(string $de, ...$args): string { return tl(lang(), $de, ...$args); }
@@ -71,7 +71,7 @@ function e($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'
 function csrf(): string { return $_SESSION['t'] ??= bin2hex(random_bytes(16)); }
 function tf(): string { return '<input type="hidden" name="_t" value="' . csrf() . '">'; }
 function post_guard(): void {
-    if (!hash_equals(csrf(), (string)($_POST['_t'] ?? ''))) { http_response_code(400); exit('Ungültiges Formular-Token. Seite neu laden.'); }
+    if (!hash_equals(csrf(), (string)($_POST['_t'] ?? ''))) { http_response_code(400); exit(t('Ungültiges Formular-Token. Seite neu laden.')); }
 }
 function flash(string $m, string $type = 'ok'): void { $_SESSION['fl'][] = [$type, $m]; }
 function show_flash(): void {
@@ -86,7 +86,7 @@ function fmt_date($d): string {
 
 // ---- Schema (Updates laufen automatisch) -----------------------------------
 function ensure_schema(): void {
-    if (($_SESSION['schema_v'] ?? 0) === 16) return;
+    if (($_SESSION['schema_v'] ?? 0) === 19) return;
     try {
         $db = db();
         $db->exec("CREATE TABLE IF NOT EXISTS reg_settings (k VARCHAR(40) PRIMARY KEY, v TEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
@@ -99,6 +99,7 @@ function ensure_schema(): void {
         $db->exec("CREATE TABLE IF NOT EXISTS reg_athletes (license VARCHAR(25) PRIMARY KEY, lastname VARCHAR(60) NOT NULL, firstname VARCHAR(60) NOT NULL, club_code VARCHAR(20) NOT NULL DEFAULT '', KEY nm (lastname, firstname)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $db->exec("CREATE TABLE IF NOT EXISTS reg_event_users (event_id INT NOT NULL, user_id INT NOT NULL, PRIMARY KEY (event_id,user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $db->exec("CREATE TABLE IF NOT EXISTS reg_event_scorers (event_id INT NOT NULL, user_id INT NOT NULL, PRIMARY KEY (event_id,user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $db->exec("CREATE TABLE IF NOT EXISTS reg_teams (id INT AUTO_INCREMENT PRIMARY KEY, event_id INT NOT NULL, session_id INT NOT NULL, name VARCHAR(80) NOT NULL, seq INT NULL, created DATETIME NOT NULL, KEY (event_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $db->exec("CREATE TABLE IF NOT EXISTS reg_event_orga (event_id INT NOT NULL, user_id INT NOT NULL, PRIMARY KEY (event_id,user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $add = [
             ['reg_users', 'role', "VARCHAR(12) NOT NULL DEFAULT 'admin'"],
@@ -110,6 +111,7 @@ function ensure_schema(): void {
             ['reg_events', 'doc', "VARCHAR(120) NOT NULL DEFAULT ''"],
             ['reg_events', 'doc_url', "VARCHAR(300) NOT NULL DEFAULT ''"],
             ['reg_events', 'logo', "VARCHAR(120) NOT NULL DEFAULT ''"],
+            ['reg_events', 'docs', "TEXT NULL"],
             ['reg_athletes', 'sex', "TINYINT NULL"],
             ['reg_sessions', 'closed', "TINYINT NOT NULL DEFAULT 0"],
             ['reg_sessions', 'deadline', "DATE NULL"],
@@ -134,6 +136,8 @@ function ensure_schema(): void {
             ['reg_entries', 'lic_check', "VARCHAR(12) NOT NULL DEFAULT ''"],
             ['reg_events', 'reg_start', "DATE NULL"],
             ['reg_events', 'auto_open', "TINYINT NOT NULL DEFAULT 0"],
+            ['reg_entries', 'team_id', "INT NULL"],
+            ['reg_events', 'team_reg', "TINYINT NOT NULL DEFAULT 0"],
             ['reg_entries', 'qual_ok', "TINYINT NOT NULL DEFAULT 0"],
             ['reg_entries', 'qual_ok_at', "DATETIME NULL"],
             ['reg_entries', 'qual_ok_by', "VARCHAR(80) NOT NULL DEFAULT ''"],
@@ -147,7 +151,11 @@ function ensure_schema(): void {
         $c = $db->query("SHOW COLUMNS FROM reg_entries LIKE 'dob'")->fetch();   // Geburtsdatum optional -> NULL statt Nulldatum
         if ($c && $c['Null'] === 'NO') $db->exec("ALTER TABLE reg_entries MODIFY dob DATE NULL");
         $db->exec("UPDATE reg_entries SET dob=NULL WHERE dob='0000-00-00'");
-        $_SESSION['schema_v'] = 16;
+        // Mannschaftsanmeldung ist jetzt eine eigene Turnierart (kind='team'): alte Turniere mit Haken "Mannschaftsanmeldung möglich" werden umgestellt.
+        // Team registration is now its own tournament kind (kind='team'): old tournaments with the checkbox "team registration possible" are converted.
+        $db->exec("UPDATE reg_events SET kind='team' WHERE team_reg=1 AND kind='normal'");
+        $db->exec("UPDATE reg_events SET team_reg=0 WHERE team_reg=1");
+        $_SESSION['schema_v'] = 19;
     } catch (Throwable $x) { error_log('[anmeldung] Schema: ' . $x->getMessage()); }
 }
 function setting(string $k): string {
@@ -163,6 +171,24 @@ function set_setting(string $k, string $v): void { q("REPLACE INTO reg_settings 
 
 // ---- Rollen ---------------------------------------------------------------
 const ROLES = ['admin' => 'Administrator', 'orga' => 'Organisationsleitung', 'turnierorga' => 'Turnierorganisation', 'auswerter' => 'Auswertung', 'kassier' => 'Kassier:in'];
+
+// ---- Turnierart: normal | oem (ÖM/ÖSTM) | team (Mannschaftsturnier) ----------------------------
+// Tournament kind: normal | oem (Austrian championships) | team (team tournament). Team tournaments accept ONLY team registrations,
+// all other kinds accept ONLY individual registrations.
+const EVENT_KINDS = ['normal', 'oem', 'team'];
+// JS-Text für Attribute wie onclick="confirm(...)": übersetzt, JSON-kodiert und HTML-maskiert
+// JS string for attributes such as onclick="confirm(...)": translated, JSON-encoded and HTML-escaped
+function jsq(string $de, ...$args): string { return e(json_encode(t($de, ...$args), JSON_UNESCAPED_UNICODE)); }
+function norm_kind($k): string { return in_array((string)$k, EVENT_KINDS, true) ? (string)$k : 'normal'; }
+function is_team_event(array $ev): bool { return ($ev['kind'] ?? '') === 'team'; }
+function kind_tag(array $ev): string {
+    if (($ev['kind'] ?? '') === 'oem') return ' <span class="tag">ÖM/ÖSTM</span>';
+    if (($ev['kind'] ?? '') === 'team') return ' <span class="tag">' . e(t('Mannschaftsturnier')) . '</span>';
+    return '';
+}
+function kind_label(string $k): string {
+    return $k === 'oem' ? t('ÖM/ÖSTM (mit Qualifikationsnachweis)') : ($k === 'team' ? t('Mannschaftsturnier (nur Mannschaftsanmeldung)') : t('Normales Turnier (nur Einzelanmeldung)'));
+}
 function uid(): int { return (int)($_SESSION['uid'] ?? 0); }
 function role(): string {
     if (!uid()) return '';
@@ -197,7 +223,7 @@ function is_kassier_of(array $ev): bool {
 // Book payment, reset, edit, delete: administration, organiser, tournament organisation, evaluation, released treasurer
 function can_cash(array $ev): bool { return can_event($ev) || is_kassier_of($ev); }
 function can_view(array $ev): bool { return can_event($ev) || is_kassier_of($ev); }
-function deny(): never { http_response_code(403); exit('Keine Berechtigung.'); }
+function deny(): never { http_response_code(403); exit(t('Keine Berechtigung.')); }
 
 // ---- Layout -------------------------------------------------------------
 function logo_html(?string $evLogo = null): string {
@@ -212,7 +238,7 @@ function flag_svg(string $c): string {      // DE = österreichische Flagge, EN 
 }
 function is_public_page(): bool { return basename((string)($_SERVER['SCRIPT_NAME'] ?? '')) !== 'admin.php'; }
 function page_head(string $title, string $nav = '', ?string $logo = null): void {
-    $sw = !is_public_page() ? '' : '<div class="lang" role="group" aria-label="Sprache / Language">'
+    $sw = '<div class="lang" role="group" aria-label="Sprache / Language">'
         . '<a href="' . e(lang_url('de')) . '" lang="de" hreflang="de" title="Deutsch" aria-label="Deutsch"' . (lang() === 'de' ? ' class="on" aria-current="true"' : '') . '>' . flag_svg('at') . '</a>'
         . '<a href="' . e(lang_url('en')) . '" lang="en" hreflang="en" title="English" aria-label="English"' . (lang() === 'en' ? ' class="on" aria-current="true"' : '') . '>' . flag_svg('gb') . '</a></div>';
     echo '<!doctype html><html lang="' . lang() . '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
@@ -231,7 +257,7 @@ function page_foot(): void {
        . '<nav class="foot-nav"><a href="impressum.php">' . e(t('Impressum')) . '</a><a href="datenschutz.php">' . e(t('Datenschutzerklärung')) . '</a>'
        . ($pub ? '<a href="#" id="cookie-open">' . e(t('Cookie-Einstellungen')) . '</a>' : '') . ($src !== '' ? '<a href="' . e($src) . '">' . e(t('Quellcode')) . '</a>' : '') . '</nav></div>'
        . '<div class="foot-r">' . ($osi !== '' ? '<div class="lic-logos">' . $osi . '</div>' : '')
-       . '<p class="lic-line"><a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener license" title="GNU Affero General Public License v3">' . e(t('Veröffentlicht unter der GNU Affero General Public License v3')) . '</a></p>'
+       . '<p class="lic-line"><a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener license" title="GNU AGPLv3">' . e(t('Veröffentlicht unter der GNU AGPLv3')) . '</a></p>'
        . ($osi !== '' ? '<p class="tm">' . e(t('OSI Approved License® – Das OSI-Logo ist eine Marke der Open Source Initiative. Dieses Projekt ist nicht mit der OSI verbunden und wird von ihr nicht unterstützt.')) . '</p>' : '') . '</div></div></footer>';
     if ($pub) {
         echo '<div id="cookiebar" class="cookiebar" role="dialog" aria-modal="false" aria-labelledby="cb-t" hidden><div class="cookiebar-in"><div class="cb-text"><strong id="cb-t">' . e(t('Cookies und Datenschutz')) . '</strong>'
@@ -260,6 +286,77 @@ function doc_link(array $ev): string {
         $h .= ($h ? ' · ' : '') . '<a href="' . e($ev['doc_url']) . '" target="_blank" rel="noopener">' . e(t('Ausschreibung online')) . '</a>';
     return $h;
 }
+// Weitere Dokumente (bis 4, mit Namen): JSON {"1":{"n":"Name","f":"pdf-….pdf"},…}
+// Further documents (up to 4, with names)
+function extra_docs(array $ev): array {
+    $d = json_decode((string)($ev['docs'] ?? ''), true);
+    $out = [];
+    if (!is_array($d)) return $out;
+    foreach ($d as $i => $x) {
+        $i = (int)$i;
+        if ($i < 1 || $i > 4 || !is_array($x)) continue;
+        $f = (string)($x['f'] ?? '');
+        if (!preg_match('/^pdf-[0-9a-f]{16}\.pdf$/', $f) || !is_file(__DIR__ . '/uploads/' . $f)) continue;
+        $n = trim((string)($x['n'] ?? ''));
+        $out[$i] = ['n' => $n !== '' ? $n : t('Dokument %d', $i), 'f' => $f];
+    }
+    ksort($out);
+    return $out;
+}
+function extra_docs_links(array $ev): string {
+    $h = [];
+    foreach (extra_docs($ev) as $x)
+        $h[] = '<a href="uploads/' . e($x['f']) . '" target="_blank" rel="noopener">' . e($x['n']) . '</a>';
+    return implode(' · ', $h);
+}
+// Ausschreibung und weitere Dokumente als Buttons in einer eigenen Zeile / tournament documents as buttons in their own row
+function doc_buttons(array $ev): string {
+    $b = [];
+    if (!empty($ev['doc']) && preg_match('/^pdf-[0-9a-f]{16}\.pdf$/', $ev['doc']) && is_file(__DIR__ . '/uploads/' . $ev['doc']))
+        $b[] = '<a class="btn ghost" href="uploads/' . e($ev['doc']) . '" target="_blank" rel="noopener">' . e(t('Ausschreibung (PDF)')) . '</a>';
+    if (!empty($ev['doc_url']) && preg_match('#^https?://#i', $ev['doc_url']))
+        $b[] = '<a class="btn ghost" href="' . e($ev['doc_url']) . '" target="_blank" rel="noopener">' . e(t('Ausschreibung online')) . '</a>';
+    foreach (extra_docs($ev) as $x)
+        $b[] = '<a class="btn ghost" href="uploads/' . e($x['f']) . '" target="_blank" rel="noopener">' . e($x['n']) . '</a>';
+    return $b ? '<div class="evlinks">' . implode('', $b) . '</div>' : '';
+}
+// Turnierlogo als <img> (leer, wenn keines vorhanden ist)
+// Tournament logo as <img> (empty if there is none)
+function event_logo(array $ev, string $class): string {
+    $l = (string)($ev['logo'] ?? '');
+    if (!preg_match('/^logo-[0-9a-f]{16}\.(png|jpg|webp)$/', $l)) return '';
+    if (!is_file(__DIR__ . '/uploads/' . $l)) return '';
+    return '<img class="' . $class . '" src="uploads/' . e($l) . '" alt="" loading="lazy">';
+}
+// Veranstalter: der veranstaltende Verein aus den ianseo-Turnierinfos (Organising Committee)
+// organiser: the hosting club from the ianseo tournament info (organising committee)
+function event_organizer(array $t): string {
+    $n = trim((string)($t['ToComDescr'] ?? ''));
+    return $n !== '' ? $n : trim((string)($t['ToCommitee'] ?? ''));
+}
+// Datum und Ort aus den ianseo-Turnierdaten / date and place from the ianseo tournament data
+function event_when_where(array $ev): array {
+    $t = [];
+    try { $t = q("SELECT ToWhenFrom,ToWhenTo,ToWhere,ToComDescr,ToCommitee FROM Tournament WHERE ToId=?", [$ev['to_id']])->fetch() ?: []; } catch (Throwable $x) {}
+    $from = fmt_date($t['ToWhenFrom'] ?? '');
+    $to = fmt_date($t['ToWhenTo'] ?? '');
+    $date = ($from === $to) ? $from : trim($from . ' – ' . $to, ' –');
+    return [$date, trim((string)($t['ToWhere'] ?? '')), event_organizer($t)];
+}
+// Eine Turnierkarte für die Startseite / one tournament card for the start page
+function event_card(array $ev): void {
+    [$date, $where, $org] = event_when_where($ev);
+    $tags = kind_tag($ev);
+    if (event_starts_later($ev)) $tags .= ' <span class="tag">' . e(t('Anmeldung ab %s', fmt_date($ev['reg_start']))) . '</span>';
+    elseif (empty($ev['is_open'])) $tags .= ' <span class="tag">' . e(t('Anmeldung geschlossen')) . '</span>';
+    echo '<a class="evcard" href="?e=' . (int)$ev['id'] . '">' . event_logo($ev, 'evcard-logo') . '<span class="evcard-body">';
+    if ($date !== '') echo '<span class="evcard-date">' . e($date) . '</span>';
+    echo '<strong class="evcard-title">' . e($ev['title']) . '</strong>';
+    $line = implode(' <span class="evcard-sep">|</span> ', array_map('e', array_filter([$org, $where], fn($v) => $v !== '')));
+    if ($line !== '') echo '<span class="evcard-where">' . $line . '</span>';
+    if (trim($tags) !== '') echo '<span class="evcard-tags">' . trim($tags) . '</span>';
+    echo '</span><span class="evcard-arrow" aria-hidden="true">→</span></a>';
+}
 // Eckdaten des Turniers (Kopfbereich)
 function event_head(array $ev): void {
     $t = [];
@@ -268,32 +365,33 @@ function event_head(array $ev): void {
     $date = ($from === $to) ? $from : trim($from . ' – ' . $to, ' –');
     $o = owner_of($ev); $items = [];
     if ($date !== '') $items[] = [t('Datum'), e($date)];
-    if (!empty($t['ToWhere'])) $items[] = [t('Ort'), e($t['ToWhere'])];
+    $org = event_organizer($t); $where = trim((string)($t['ToWhere'] ?? ''));
+    if ($org !== '' && $where !== '') $items[] = [t('Veranstalter') . ' | ' . t('Ort'), e($org) . ' | ' . e($where)];
+    elseif ($org !== '') $items[] = [t('Veranstalter'), e($org)];
+    elseif ($where !== '') $items[] = [t('Ort'), e($where)];
     if (!empty($ev['reg_start'])) $items[] = [t('Anmeldestart'), e(fmt_date($ev['reg_start']))];
     if (!empty($ev['deadline'])) $items[] = [t('Anmeldeschluss'), e(fmt_date($ev['deadline']))];
     if ($o) $items[] = [t('Organisation'), e($o['fullname'] !== '' ? $o['fullname'] : $o['username']) . ($o['email'] !== '' ? ' · <a href="mailto:' . e($o['email']) . '">' . e($o['email']) . '</a>' : '')];
-    if (($d = doc_link($ev)) !== '') $items[] = [t('Ausschreibung'), $d];
-    $img = (!empty($ev['logo']) && preg_match('/^logo-[0-9a-f]{16}\.(png|jpg|webp)$/', $ev['logo']) && is_file(__DIR__ . '/uploads/' . $ev['logo']))
-        ? '<img class="evlogo" src="uploads/' . e($ev['logo']) . '" alt="Turnierlogo">' : '';
-    echo '<section class="evhead"><div class="evbody"><h2>' . e($ev['title']) . ($ev['kind'] === 'oem' ? ' <span class="tag">ÖM/ÖSTM</span>' : '') . '</h2><dl>';
+    $img = event_logo($ev, 'evlogo');
+    echo '<section class="evhead"><div class="evbody"><h2>' . e($ev['title']) . kind_tag($ev) . '</h2><dl>';
     foreach ($items as [$k, $v]) echo '<div><dt>' . $k . '</dt><dd>' . $v . '</dd></div>';
-    echo '</dl></div>' . $img . '</section>';
+    echo '</dl>' . doc_buttons($ev) . '</div>' . $img . '</section>';
 }
 
 // ---- Uploads (Logo, Ausschreibung) -----------------------------------------
 function save_upload(array $f, string $kind): string {          // $kind: 'logo' | 'pdf'
     $err = (int)($f['error'] ?? UPLOAD_ERR_NO_FILE);
-    if ($err !== UPLOAD_ERR_OK) throw new RuntimeException($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE ? 'Datei ist größer als das Server-Limit (upload_max_filesize).' : 'Upload fehlgeschlagen (Code ' . $err . ').');
-    if ($f['size'] > ($kind === 'pdf' ? 10 : 2) * 1048576) throw new RuntimeException('Datei zu groß (max. ' . ($kind === 'pdf' ? '10' : '2') . ' MB).');
+    if ($err !== UPLOAD_ERR_OK) throw new RuntimeException($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE ? t('Datei ist größer als das Server-Limit (upload_max_filesize).') : t('Upload fehlgeschlagen (Code %d).', $err));
+    if ($f['size'] > ($kind === 'pdf' ? 10 : 2) * 1048576) throw new RuntimeException(t('Datei zu groß (max. %d MB).', $kind === 'pdf' ? 10 : 2));
     $mime = (new finfo(FILEINFO_MIME_TYPE))->file($f['tmp_name']);
     $ext = ($kind === 'pdf' ? ['application/pdf' => 'pdf'] : ['image/png' => 'png', 'image/jpeg' => 'jpg', 'image/webp' => 'webp'])[$mime] ?? null;
-    if (!$ext) throw new RuntimeException($kind === 'pdf' ? 'Nur PDF-Dateien erlaubt.' : 'Nur PNG, JPG oder WebP erlaubt.');
-    if ($kind === 'logo' && !@getimagesize($f['tmp_name'])) throw new RuntimeException('Bild ungültig.');
+    if (!$ext) throw new RuntimeException($kind === 'pdf' ? t('Nur PDF-Dateien erlaubt.') : t('Nur PNG, JPG oder WebP erlaubt.'));
+    if ($kind === 'logo' && !@getimagesize($f['tmp_name'])) throw new RuntimeException(t('Bild ungültig.'));
     $dir = __DIR__ . '/uploads';
     if (!is_dir($dir)) mkdir($dir, 0755, true);
     if (!is_file($dir . '/.htaccess')) file_put_contents($dir . '/.htaccess', "Options -Indexes -ExecCGI\n<FilesMatch \"\\.(php|phtml|phar|pl|py|cgi|sh)\$\">\n    Require all denied\n</FilesMatch>\n");
     $name = $kind . '-' . bin2hex(random_bytes(8)) . '.' . $ext;
-    if (!move_uploaded_file($f['tmp_name'], $dir . '/' . $name)) throw new RuntimeException('Datei konnte nicht gespeichert werden (Schreibrechte für uploads/ prüfen).');
+    if (!move_uploaded_file($f['tmp_name'], $dir . '/' . $name)) throw new RuntimeException(t('Datei konnte nicht gespeichert werden (Schreibrechte für uploads/ prüfen).'));
     return $name;
 }
 function delete_upload(?string $name): void {
@@ -428,7 +526,7 @@ function mail_build(string $from, string $name, string $to, string $subject, str
 function smtp_send(array $c, string $from, string $to, string $raw): void {
     $sec = $c['secure'] ?? 'tls';
     $fp = @stream_socket_client(($sec === 'ssl' ? 'ssl://' : 'tcp://') . $c['host'] . ':' . (int)$c['port'], $en, $es, 15);
-    if (!$fp) throw new RuntimeException("SMTP-Verbindung fehlgeschlagen: $es");
+    if (!$fp) throw new RuntimeException(t('SMTP-Verbindung fehlgeschlagen: %s', $es));
     stream_set_timeout($fp, 15);
     $read = function () use ($fp): string { $r = ''; while (($l = fgets($fp, 515)) !== false) { $r .= $l; if (strlen($l) < 4 || $l[3] === ' ') break; } return $r; };
     $cmd = function (string $c2, array $ok) use ($fp, $read): string {
@@ -439,7 +537,7 @@ function smtp_send(array $c, string $from, string $to, string $raw): void {
     $cmd('', [220]); $cmd('EHLO ' . $host, [250]);
     if ($sec === 'tls') {
         $cmd('STARTTLS', [220]);
-        if (!stream_socket_enable_crypto($fp, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) throw new RuntimeException('SMTP: TLS-Verhandlung fehlgeschlagen.');
+        if (!stream_socket_enable_crypto($fp, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) throw new RuntimeException(t('SMTP: TLS-Verhandlung fehlgeschlagen.'));
         $cmd('EHLO ' . $host, [250]);
     }
     if (!empty($c['user'])) { $cmd('AUTH LOGIN', [334]); $cmd(base64_encode($c['user']), [334]); $cmd(base64_encode((string)$c['pass']), [235]); }
@@ -451,7 +549,7 @@ function smtp_send(array $c, string $from, string $to, string $raw): void {
 function imap_save_sent(array $c, string $raw): void {
     $sec = $c['secure'] ?? 'ssl';
     $fp = @stream_socket_client(($sec === 'ssl' ? 'ssl://' : 'tcp://') . $c['host'] . ':' . (int)$c['port'], $en, $es, 15);
-    if (!$fp) throw new RuntimeException("IMAP-Verbindung fehlgeschlagen: $es");
+    if (!$fp) throw new RuntimeException(t('IMAP-Verbindung fehlgeschlagen: %s', $es));
     stream_set_timeout($fp, 15);
     fgets($fp);                                                          // Begrüßung
     $n = 0;
@@ -464,9 +562,9 @@ function imap_save_sent(array $c, string $raw): void {
         while (($l = fgets($fp)) !== false) {
             if (str_starts_with($l, $t . ' ')) { if (!str_starts_with($l, $t . ' OK')) throw new RuntimeException('IMAP: ' . trim($l)); return; }
         }
-        throw new RuntimeException('IMAP: keine Antwort');
+        throw new RuntimeException(t('IMAP: keine Antwort'));
     };
-    if ($sec === 'tls') { $run('STARTTLS'); if (!stream_socket_enable_crypto($fp, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) throw new RuntimeException('IMAP: TLS fehlgeschlagen.'); }
+    if ($sec === 'tls') { $run('STARTTLS'); if (!stream_socket_enable_crypto($fp, true, STREAM_CRYPTO_METHOD_TLS_CLIENT)) throw new RuntimeException(t('IMAP: TLS fehlgeschlagen.')); }
     $q = fn(string $s) => '"' . addcslashes($s, '"\\') . '"';
     $run('LOGIN ' . $q((string)$c['user']) . ' ' . $q((string)$c['pass']));
     $run('APPEND ' . $q((string)($c['folder'] ?? 'Sent')) . ' (\\Seen) {' . strlen($raw) . '}', $raw);
@@ -477,8 +575,8 @@ function imap_save_sent(array $c, string $raw): void {
 function send_mail(string $to, string $subject, string $body, ?string $replyTo = null): ?string {
     $m = mail_cfg();
     if (!empty($GLOBALS['no_mail'])) return null;                       // z. B. während eines Imports
-    if (empty($m['enabled'])) return 'E-Mail-Versand ist in config.php nicht aktiviert.';
-    if (!filter_var($to, FILTER_VALIDATE_EMAIL)) return 'Ungültige Empfängeradresse.';
+    if (empty($m['enabled'])) return t('E-Mail-Versand ist nicht aktiviert (Einstellungen → Mailserver).');
+    if (!filter_var($to, FILTER_VALIDATE_EMAIL)) return t('Ungültige Empfängeradresse.');
     $from = (string)($m['from'] ?? ''); $name = str_replace(["\r", "\n"], '', (string)($m['from_name'] ?? ''));
     $note = null;
     if (($m['driver'] ?? 'mail') === 'smtp') {
@@ -487,19 +585,19 @@ function send_mail(string $to, string $subject, string $body, ?string $replyTo =
             smtp_send($m['smtp'] ?? [], $from, $to, $raw);
             if (!empty($m['imap']['enabled'])) {
                 try { imap_save_sent($m['imap'], $raw); }
-                catch (Throwable $x) { return 'Mail gesendet, aber Ablage per IMAP fehlgeschlagen: ' . $x->getMessage(); }
+                catch (Throwable $x) { return t('Mail gesendet, aber Ablage per IMAP fehlgeschlagen: %s', $x->getMessage()); }
             }
             return null;
         } catch (Throwable $x) {
             if (empty($m['fallback_mail'])) return $x->getMessage();
-            $note = 'SMTP fehlgeschlagen (' . $x->getMessage() . '), Rückfall auf mail()';
+            $note = t('SMTP fehlgeschlagen (%s), Rückfall auf mail()', $x->getMessage());
             error_log('[anmeldung] ' . $note);
         }
     }
     $h = 'From: ' . $name . ' <' . $from . ">\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8";
     if ($replyTo !== null && filter_var($replyTo, FILTER_VALIDATE_EMAIL)) $h .= "\r\nReply-To: " . $replyTo;
-    if (!@mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $h, '-f' . $from)) return ($note ? $note . ' – ' : '') . 'mail() fehlgeschlagen.';
-    return $note ? 'Mail wurde per mail() gesendet. Hinweis: ' . $note : null;
+    if (!@mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $body, $h, '-f' . $from)) return ($note ? $note . ' – ' : '') . t('mail() fehlgeschlagen.');
+    return $note ? t('Mail wurde per mail() gesendet. Hinweis: %s', $note) : null;
 }
 
 // ---- Anmeldung offen/geschlossen (Turnier und Durchgänge) -------------------------------------------
@@ -520,9 +618,9 @@ function event_starts_later(array $ev): bool {
 }
 // Statustext fürs Backend / status text for the back office
 function event_state(array $ev): string {
-    if (event_starts_later($ev)) return 'öffnet am ' . fmt_date($ev['reg_start']);
-    if (empty($ev['is_open'])) return 'geschlossen';
-    return event_is_open($ev) ? 'offen' : 'geschlossen (Anmeldeschluss erreicht)';
+    if (event_starts_later($ev)) return t('öffnet am %s', fmt_date($ev['reg_start']));
+    if (empty($ev['is_open'])) return t('geschlossen');
+    return event_is_open($ev) ? t('offen') : t('geschlossen (Anmeldeschluss erreicht)');
 }
 // Schaltet Turniere zum Anmeldestart auf "offen", wenn die Option gesetzt ist (einmalig)
 // Opens tournaments on their registration start date if the option is set (once)
@@ -666,6 +764,21 @@ function ianseo_country(int $to, string $club, string $code = ''): int {
     }
     return (int)$co;
 }
+// Eintrag in ianseo-Countries über das Kürzel suchen, sonst anlegen (das Kürzel ist je Turnier eindeutig)
+// Find an ianseo Countries entry by its code, create it if missing (the code is unique per tournament)
+function ianseo_country_row(int $to, string $code, string $short, string $long): int {
+    $find = fn() => q("SELECT CoId FROM Countries WHERE CoTournament=? AND CoCode=? ORDER BY CoId LIMIT 1", [$to, $code])->fetchColumn();
+    $id = $find();
+    if ($id) return (int)$id;
+    try {
+        $id = ins('Countries', ['CoTournament' => $to, 'CoCode' => $code, 'CoName' => $short, 'CoNameComplete' => $long]);
+    } catch (Throwable $x) {
+        $id = $find();      // parallel angelegt / created in parallel
+        if (!$id) throw $x;
+    }
+    return (int)$id;
+}
+
 // Bundesland (Kürzel und Langname) als eigener Eintrag in ianseo (Countries), der Schütze verweist per EnCountry2 darauf.
 // Rückgabe: CoId, 0 = kein Bundesland bekannt.
 // Federal state (code and long name) as its own ianseo entry (Countries), the archer points to it via EnCountry2.
@@ -676,29 +789,43 @@ function ianseo_state(int $to, string $clubCode): int {
     $stateName = $club ? trim((string)$club['state']) : '';
     if ($stateCode === '' && $stateName === '') return 0;
     $code = $stateCode !== '' ? $stateCode : strtoupper((string)preg_replace('/[^A-Za-z0-9]/', '', $stateName));
-    $code = substr($code, 0, 10);
     $long = mb_substr($stateName !== '' ? $stateName : $stateCode, 0, 80);
-    // In ianseo gibt es ein Kürzel je Turnier nur einmal, ein vorhandener Eintrag wird weiterverwendet.
-    // ianseo allows a code only once per tournament, so an existing entry is reused.
-    $find = fn() => q("SELECT CoId FROM Countries WHERE CoTournament=? AND CoCode=? ORDER BY CoId LIMIT 1", [$to, $code])->fetchColumn();
-    $id = $find();
-    if ($id) return (int)$id;
-    $row = ['CoTournament' => $to, 'CoCode' => $code, 'CoName' => mb_substr($long, 0, 30), 'CoNameComplete' => $long];
-    try {
-        $id = ins('Countries', $row);
-    } catch (Throwable $x) {
-        $id = $find();      // parallel angelegt / created in parallel
-        if (!$id) throw $x;
-    }
-    return (int)$id;
+    return ianseo_country_row($to, substr($code, 0, 10), mb_substr($long, 0, 30), $long);
 }
-// Feld EnCountry2 für ianseo, falls die Spalte existiert und ein Bundesland bekannt ist
-// Field EnCountry2 for ianseo if the column exists and a state is known
+
+// Mannschaften: Code M01, M02, ... und Name "1 - Mannschaftsname" (fortlaufend je Turnier)
+// Teams: code M01, M02, ... and name "1 - team name" (running number per tournament)
+function team_code(int $seq): string { return 'M' . str_pad((string)$seq, 2, '0', STR_PAD_LEFT); }
+function team_label(array $team, int $seq): string { return $seq . ' - ' . $team['name']; }
+
+// Fortlaufende Nummer der Mannschaft, wird beim ersten Übertrag nach ianseo vergeben
+// Running number of the team, assigned at the first transfer to ianseo
+function team_seq(int $teamId): int {
+    $team = q("SELECT * FROM reg_teams WHERE id=?", [$teamId])->fetch();
+    if (!$team) return 0;
+    if ($team['seq']) return (int)$team['seq'];
+    $next = (int)q("SELECT COALESCE(MAX(seq),0)+1 FROM reg_teams WHERE event_id=?", [$team['event_id']])->fetchColumn();
+    q("UPDATE reg_teams SET seq=? WHERE id=? AND seq IS NULL", [$next, $teamId]);
+    return (int)q("SELECT seq FROM reg_teams WHERE id=?", [$teamId])->fetchColumn();
+}
+
+// Mannschaft als Eintrag in ianseo (Countries), Rückgabe CoId, 0 = nicht möglich
+// Team as an ianseo Countries entry, returns CoId, 0 = not possible
+function ianseo_team(int $to, int $teamId): int {
+    $team = q("SELECT * FROM reg_teams WHERE id=?", [$teamId])->fetch();
+    $seq = $team ? team_seq($teamId) : 0;
+    if (!$seq) return 0;
+    $label = team_label($team, $seq);
+    return ianseo_country_row($to, team_code($seq), mb_substr($label, 0, 30), mb_substr($label, 0, 80));
+}
+// Feld EnCountry2 für ianseo: bei Mannschaften die Mannschaft, sonst das Bundesland (falls die Spalte existiert)
+// Field EnCountry2 for ianseo: the team for team members, otherwise the federal state (if the column exists)
 function ianseo_state_fields(int $to, array $e): array {
     static $hasColumn = null;
     if ($hasColumn === null) $hasColumn = (bool)q("SHOW COLUMNS FROM Entries LIKE 'EnCountry2'")->fetch();
     if (!$hasColumn) return [];
-    $id = ianseo_state($to, (string)($e['club_code'] ?? ''));
+    $teamId = (int)($e['team_id'] ?? 0);
+    $id = $teamId > 0 ? ianseo_team($to, $teamId) : ianseo_state($to, (string)($e['club_code'] ?? ''));
     return $id > 0 ? ['EnCountry2' => $id] : [];
 }
 // Felder für Anmeldung UND spätere Änderungen (ianseo: EnName = Vorname, EnFirstName = Familienname)
@@ -731,7 +858,7 @@ function ianseo_update(int $to, array $e): void {
 }
 function ianseo_remove(int $to, int $enId): void {
     $score = q("SELECT QuScore FROM Qualifications WHERE QuId=?", [$enId])->fetchColumn();
-    if ($score !== false && (int)$score > 0) throw new RuntimeException("hat bereits Ergebnisse in ianseo – nicht gelöscht");
+    if ($score !== false && (int)$score > 0) throw new RuntimeException(t('hat bereits Ergebnisse in ianseo – nicht gelöscht'));
     q("DELETE FROM Qualifications WHERE QuId=?", [$enId]);
     q("DELETE FROM Entries WHERE EnId=? AND EnTournament=?", [$enId, $to]);
 }
@@ -780,11 +907,11 @@ function csv_rows(string $path, array $cols, array $required): array {
     foreach ([';', ',', "\t"] as $d) { $c = substr_count($first, $d); if ($c > $max) { $max = $c; $delim = $d; } }
     $h = fopen('php://temp', 'r+'); fwrite($h, $raw); rewind($h);
     $head = fgetcsv($h, 0, $delim, '"', '');
-    if (!$head) throw new RuntimeException('Datei ist leer.');
+    if (!$head) throw new RuntimeException(t('Datei ist leer.'));
     $idx = [];
     foreach ($cols as $name => $aliases) foreach ($head as $i => $hc) if (in_array(norm_name((string)$hc), $aliases, true)) { $idx[$name] = $i; break; }
     $miss = array_diff($required, array_keys($idx));
-    if ($miss) throw new RuntimeException('Spalte(n) nicht gefunden: ' . implode(', ', $miss) . '. Kopfzeile der Datei: ' . implode(' | ', array_map('strval', $head)));
+    if ($miss) throw new RuntimeException(t('Spalte(n) nicht gefunden: %s. Kopfzeile der Datei: %s', implode(', ', $miss), implode(' | ', array_map('strval', $head))));
     $rows = [];
     while (($r = fgetcsv($h, 0, $delim, '"', '')) !== false) {
         if ($r === [null]) continue;
@@ -861,15 +988,15 @@ function import_entries(array $ev, string $path): array {
         foreach ($rows as $i => $r) {
             $n = $i + 1; $g = fn(string $k) => trim((string)($r[$k] ?? ''));
             $s = $ses[(int)$g('session')] ?? null;
-            if (!$s) { $err[] = "Datensatz $n: Durchgang '{$g('session')}' existiert nicht."; continue; }
-            if ($g('lastname') === '' || $g('firstname') === '') { $err[] = "Datensatz $n: Name fehlt."; continue; }
+            if (!$s) { $err[] = t("Datensatz %d: Durchgang '%s' existiert nicht.", $n, $g('session')); continue; }
+            if ($g('lastname') === '' || $g('firstname') === '') { $err[] = t('Datensatz %d: Name fehlt.', $n); continue; }
             $sx = mb_strtolower($g('sex')); $sex = in_array($sx, ['m', 'männlich', 'maennlich', '0'], true) ? 0 : (in_array($sx, ['w', 'f', 'weiblich', '1'], true) ? 1 : null);
-            if ($sex === null) { $err[] = "Datensatz $n: Geschlecht muss M oder W sein."; continue; }
-            if (($o['div'] && !isset($o['div'][$g('division')])) || ($o['cls'] && !isset($o['cls'][$g('class')]))) { $err[] = "Datensatz $n: Bogenklasse '{$g('division')}' oder Altersklasse '{$g('class')}' unbekannt."; continue; }
-            if ($s['divisions'] !== '' && !in_array($g('division'), explode(',', $s['divisions']), true)) { $err[] = "Datensatz $n: Bogenklasse im Durchgang {$g('session')} nicht zugelassen."; continue; }
-            if ($g('email') !== '' && !filter_var($g('email'), FILTER_VALIDATE_EMAIL)) { $err[] = "Datensatz $n: E-Mail ungültig."; continue; }
+            if ($sex === null) { $err[] = t('Datensatz %d: Geschlecht muss M oder W sein.', $n); continue; }
+            if (($o['div'] && !isset($o['div'][$g('division')])) || ($o['cls'] && !isset($o['cls'][$g('class')]))) { $err[] = t("Datensatz %d: Bogenklasse '%s' oder Altersklasse '%s' unbekannt.", $n, $g('division'), $g('class')); continue; }
+            if ($s['divisions'] !== '' && !in_array($g('division'), explode(',', $s['divisions']), true)) { $err[] = t('Datensatz %d: Bogenklasse im Durchgang %s nicht zugelassen.', $n, $g('session')); continue; }
+            if ($g('email') !== '' && !filter_var($g('email'), FILTER_VALIDATE_EMAIL)) { $err[] = t('Datensatz %d: E-Mail ungültig.', $n); continue; }
             $dob = $g('dob') !== '' ? parse_date($g('dob')) : null;
-            if ($g('dob') !== '' && !$dob) { $err[] = "Datensatz $n: Geburtsdatum ungültig."; continue; }
+            if ($g('dob') !== '' && !$dob) { $err[] = t('Datensatz %d: Geburtsdatum ungültig.', $n); continue; }
             $dob = $dob ? substr($dob, 0, 10) : null;
             $club = $g('club'); $cc = $g('club_code');
             if ($cc !== '' && ($c = club_by_code($cc))) { if ($club === '') $club = $c['name']; } elseif ($cc === '') $cc = club_code_by_name($club);
@@ -966,7 +1093,7 @@ function sql_licence_lookup(string $lic): array {
     } catch (Throwable $x) { error_log('[anmeldung] SQL-Abfrage: ' . $x->getMessage()); return ['found' => false, 'data' => null, 'error' => $x->getMessage()]; }
 }
 function api_http(string $method, string $url, array $headers = [], ?string $body = null): array {
-    if (!preg_match('~^https://~i', $url)) return ['status' => 0, 'body' => '', 'error' => 'Nur https:// ist erlaubt.'];
+    if (!preg_match('~^https://~i', $url)) return ['status' => 0, 'body' => '', 'error' => t('Nur https:// ist erlaubt.')];
     if (function_exists('curl_init')) {
         $ch = curl_init($url);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 8, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_FOLLOWLOCATION => false, CURLOPT_HTTPHEADER => $headers,
@@ -979,7 +1106,7 @@ function api_http(string $method, string $url, array $headers = [], ?string $bod
                                   'ssl' => ['verify_peer' => true, 'verify_peer_name' => true]]);
     $out = @file_get_contents($url, false, $ctx); $st = 0;
     foreach ($http_response_header ?? [] as $h) if (preg_match('~^HTTP/\S+\s+(\d+)~', $h, $m)) $st = (int)$m[1];
-    return ['status' => $st, 'body' => $out === false ? '' : $out, 'error' => $out === false ? 'Verbindung fehlgeschlagen' : ''];
+    return ['status' => $st, 'body' => $out === false ? '' : $out, 'error' => $out === false ? t('Verbindung fehlgeschlagen') : ''];
 }
 // Zugriffs-Token (gilt ca. 15 Minuten) holen und – verschlüsselt – zwischenspeichern
 function api_token(bool $force = false): array {
@@ -997,7 +1124,7 @@ function api_token(bool $force = false): array {
 // Abfrage mit Bearer-Token; hält die Grenzen der Schnittstelle ein (max. 5/Sekunde, 100/Minute) und erneuert abgelaufene Tokens
 function api_call(string $path, array $query = []): array {
     $c = api_cfg();
-    if (!rate_limit('api_s', 4, 1, false) || !rate_limit('api_m', 80, 60, false)) return ['status' => 429, 'json' => null, 'raw' => '', 'error' => 'Abfrage-Limit der Schnittstelle erreicht'];
+    if (!rate_limit('api_s', 4, 1, false) || !rate_limit('api_m', 80, 60, false)) return ['status' => 429, 'json' => null, 'raw' => '', 'error' => t('Abfrage-Limit der Schnittstelle erreicht')];
     for ($try = 0; $try < 2; $try++) {
         $t = api_token($try === 1);
         if (!$t['token']) return ['status' => 0, 'json' => null, 'raw' => '', 'error' => $t['error']];
@@ -1009,7 +1136,7 @@ function api_call(string $path, array $query = []): array {
         if ($r['status'] === 401 && $try === 0) continue;
         return ['status' => $r['status'], 'json' => json_decode($r['body'], true), 'raw' => $r['body'], 'error' => $r['error']];
     }
-    return ['status' => 0, 'json' => null, 'raw' => '', 'error' => 'Anmeldung an der Schnittstelle fehlgeschlagen'];
+    return ['status' => 0, 'json' => null, 'raw' => '', 'error' => t('Anmeldung an der Schnittstelle fehlgeschlagen')];
 }
 function dot_get($a, string $path) { if ($path === '') return null; foreach (explode('.', $path) as $k) { if (!is_array($a) || !array_key_exists($k, $a)) return null; $a = $a[$k]; } return $a; }
 // Antwort der Schnittstelle auf Name/Verein abbilden (Feldnamen in den Einstellungen, Punktschreibweise z. B. data.firstname)
@@ -1094,7 +1221,7 @@ function athlete_lookup(string $lic): ?array {
 }
 // Backend: Schützenabgleich für alle Anmeldungen eines Turniers (nur wenn eine Schützenliste eingespielt ist)
 function athlete_sync_event(int $eid): string {
-    if (!athletes_loaded()) return 'Keine Schützenliste eingespielt.';
+    if (!athletes_loaded()) return t('Keine Schützenliste eingespielt.');
     $ev = q("SELECT * FROM reg_events WHERE id=?", [$eid])->fetch(); $cnt = ['ok' => 0, 'auto' => 0, 'unbekannt' => 0, 'abweichend' => 0, 'verein' => 0, 'geschlecht' => 0, 'frei' => 0, '' => 0];
     foreach (q("SELECT * FROM reg_entries WHERE event_id=?", [$eid])->fetchAll() as $r) {
         if (in_array($r['lic_check'], ['frei', 'ausland'], true)) { $cnt['frei']++; continue; }                    // lizenzfreie Teilnehmer nicht anfassen
@@ -1108,7 +1235,7 @@ function athlete_sync_event(int $eid): string {
             if ($r['en_id'] && $ev) { try { ianseo_update((int)$ev['to_id'], q("SELECT * FROM reg_entries WHERE id=?", [$r['id']])->fetch()); } catch (Throwable $x) {} }
         }
     }
-    return "Abgleich fertig: {$cnt['ok']} geprüft, {$cnt['auto']} Lizenz automatisch zugeordnet, {$cnt['unbekannt']} Lizenz nicht in Liste, {$cnt['abweichend']} Name abweicht, {$cnt['verein']} Verein abweicht, {$cnt['geschlecht']} Geschlecht abweicht, {$cnt['frei']} lizenzfrei/Ausland.";
+    return t('Abgleich fertig: %d geprüft, %d Lizenz automatisch zugeordnet, %d Lizenz nicht in Liste, %d Name abweicht, %d Verein abweicht, %d Geschlecht abweicht, %d lizenzfrei/Ausland.', $cnt['ok'], $cnt['auto'], $cnt['unbekannt'], $cnt['abweichend'], $cnt['verein'], $cnt['geschlecht'], $cnt['frei']);
 }
 // Verein der Anmeldung durch den Verein der Schützenliste ersetzen (nur nach Bestätigung im Backend), ianseo wird mit aktualisiert.
 // Rückgabe: true, wenn etwas geändert wurde.
@@ -1137,7 +1264,7 @@ function entry_take_club(array $r): bool {
     return true;
 }
 function lic_tag(string $s): string {
-    $m = ['ok' => ['paid', 'geprüft'], 'auto' => ['', 'automatisch zugeordnet'], 'unbekannt' => ['open', 'nicht in Schützenliste'], 'abweichend' => ['open', 'Name weicht ab'], 'verein' => ['open', 'Verein weicht ab'], 'geschlecht' => ['open', 'Geschlecht weicht ab'], 'frei' => ['', 'lizenzfrei'], 'ausland' => ['', 'Ausland']];
+    $m = ['ok' => ['paid', t('geprüft')], 'auto' => ['', t('automatisch zugeordnet')], 'unbekannt' => ['open', t('nicht in Schützenliste')], 'abweichend' => ['open', t('Name weicht ab')], 'verein' => ['open', t('Verein weicht ab')], 'geschlecht' => ['open', t('Geschlecht weicht ab')], 'frei' => ['', t('lizenzfrei')], 'ausland' => ['', t('Ausland')]];
     return isset($m[$s]) ? ' <span class="tag ' . $m[$s][0] . '">' . $m[$s][1] . '</span>' : '';
 }
 
@@ -1268,7 +1395,7 @@ function send_mass(array $ev, array $entries, array $tpl, ?string $replyTo, bool
         $name = $e['lastname'] . ' ' . $e['firstname'];
         $to = trim((string)$e['email']);
         if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
-            $errors[] = $name . ': ungültige E-Mail-Adresse';
+            $errors[] = $name . ': ' . t('ungültige E-Mail-Adresse');
             continue;
         }
         if ($dedupe) {
@@ -1282,7 +1409,7 @@ function send_mass(array $ev, array $entries, array $tpl, ?string $replyTo, bool
         $subject = mail_free((string)$tpl[$lang]['s'], $vars);
         $subject = trim(str_replace(["\r", "\n"], ' ', $subject));
         $err = send_mail($to, $subject, mail_free((string)$tpl[$lang]['b'], $vars), $replyTo);
-        $ok = $err === null || str_starts_with($err, 'Mail wurde per mail() gesendet') || str_starts_with($err, 'Mail gesendet, aber');
+        $ok = $err === null || str_starts_with($err, t('Mail wurde per mail() gesendet')) || str_starts_with($err, t('Mail gesendet, aber'));
         if ($ok) $sent++;
         else $errors[] = $name . ' (' . $to . '): ' . $err;
     }

@@ -1,21 +1,149 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.15-16 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-3 */
 require __DIR__ . '/lib.php';
 $events = q("SELECT * FROM reg_events WHERE published=1 ORDER BY id DESC")->fetchAll();
 $ev = null; $eid = (int)($_GET['e'] ?? 0);
 foreach ($events as $x) if ($x['id'] == $eid || (!$eid && count($events) == 1)) $ev = $x;
 
 $err = []; $done = null; $purpose = ''; $f = []; $foreign = false;
+$doneTeam = null; $team = null; $teamMode = false;
 $mediaReq = setting('media_required') !== '0';                                   // Foto-/Filmzustimmung verpflichtend (Standard)
 $autofill = setting('autofill') === '1' && athletes_available();
 if ($ev) {
     $sessions = q("SELECT * FROM reg_sessions WHERE event_id=? ORDER BY no", [$ev['id']])->fetchAll();
     $opts = ianseo_opts((int)$ev['to_id']);
     $oem = $ev['kind'] === 'oem';
+    // Turnierart Mannschaft: NUR Mannschaftsanmeldung, sonst NUR Einzelanmeldung / team kind: ONLY team registration, otherwise ONLY individual registration
+    $teamMode = is_team_event($ev);
     $clubs = q("SELECT * FROM reg_clubs ORDER BY name")->fetchAll();
     $clubMap = array_column($clubs, null, 'code');
     $isOpen = event_is_open($ev);
-    if ($isOpen && $_SERVER['REQUEST_METHOD'] === 'POST') {
+    // ---- Mannschaftsanmeldung: Mannschaftsname + 3 Schützen mit Lizenz / team registration: team name + 3 archers with licence ----
+    if ($isOpen && $teamMode && $_SERVER['REQUEST_METHOD'] === 'POST') {
+        post_guard();
+        if (($_POST['website'] ?? '') !== '') exit;                              // Honeypot
+        $team = [
+            'name' => mb_substr(trim((string)($_POST['team_name'] ?? '')), 0, 60),
+            'sid' => (int)($_POST['sid'] ?? 0),
+            'email' => trim((string)($_POST['email'] ?? '')),
+            'p' => [],
+        ];
+        $ses = null;
+        foreach ($sessions as $s) if ($s['id'] == $team['sid']) $ses = $s;
+        if ($team['name'] === '') $err[] = t('Bitte einen Mannschaftsnamen eingeben.');
+        if (!filter_var($team['email'], FILTER_VALIDATE_EMAIL)) $err[] = t('E-Mail-Adresse ungültig.');
+        if (!$ses) $err[] = t('Bitte einen Durchgang wählen.');
+        elseif (!session_is_open($ev, $ses)) $err[] = t('Für diesen Durchgang ist die Anmeldung geschlossen.');
+        for ($i = 1; $i <= 3; $i++) {
+            $pf = [];
+            foreach (['firstname', 'lastname', 'dob', 'club', 'license', 'division', 'class'] as $k) $pf[$k] = trim((string)($_POST["s{$i}_$k"] ?? ''));
+            $pf['sex'] = (int)($_POST["s{$i}_sex"] ?? -1);
+            $pf['club_sel'] = trim((string)($_POST["s{$i}_club_code"] ?? ''));
+            $pf['club_code'] = '';
+            $pf['country'] = '';
+            $pf['lic_check'] = '';
+            $pf['email'] = $team['email'];
+            $pre = t('Schütze/Schützin') . ' ' . $i . ': ';
+            if ($clubs) {
+                if ($pf['club_sel'] === '') {
+                    $err[] = $pre . t('Bitte einen Verein wählen (oder „Anderer Verein“).');
+                } elseif ($pf['club_sel'] !== 'other') {
+                    if (isset($clubMap[$pf['club_sel']])) {
+                        $pf['club_code'] = $pf['club_sel'];
+                        $pf['club'] = $clubMap[$pf['club_sel']]['name'];
+                    } else {
+                        $err[] = $pre . t('Verein ungültig.');
+                    }
+                }
+            }
+            if ($pf['firstname'] === '' || $pf['lastname'] === '') $err[] = $pre . t('Vor- und Nachname sind Pflicht.');
+            if ($pf['license'] === '') $err[] = $pre . t('Lizenznummer ist Pflicht.');
+            if (!in_array($pf['sex'], [0, 1], true)) $err[] = $pre . t('Bitte Geschlecht wählen.');
+            if ($pf['dob'] !== '') {
+                $d = DateTime::createFromFormat('Y-m-d', $pf['dob']);
+                if (!$d || $d->format('Y-m-d') !== $pf['dob'] || $pf['dob'] > date('Y-m-d')) $err[] = $pre . t('Geburtsdatum ungültig.');
+            }
+            if ($opts['div'] && !isset($opts['div'][$pf['division']])) $err[] = $pre . t('Bitte Bogenklasse wählen.');
+            if ($opts['cls'] && !isset($opts['cls'][$pf['class']])) {
+                $err[] = $pre . t('Bitte Altersklasse wählen.');
+            } elseif (in_array($pf['sex'], [0, 1], true) && ($opts['clsex'][$pf['class']] ?? -1) >= 0 && (int)$opts['clsex'][$pf['class']] !== $pf['sex']) {
+                $err[] = $pre . t('Diese Altersklasse passt nicht zum gewählten Geschlecht.');
+            }
+            if ($ses && $ses['divisions'] !== '' && !in_array($pf['division'], explode(',', $ses['divisions']), true)) {
+                $err[] = $pre . t('Diese Bogenklasse ist in diesem Durchgang nicht zugelassen.');
+            }
+            $team['p'][$i] = $pf;
+        }
+        if (empty($_POST['privacy'])) $err[] = t('Bitte der Datenschutzerklärung und der Datenverarbeitung zustimmen.');
+        $media = !empty($_POST['media']) ? 1 : 0;
+        if ($mediaReq && !$media) $err[] = t('Bitte der Nutzung von Foto-, Bild- und Filmmaterial gemäß Ausschreibung zustimmen.');
+        // Lizenz, Name und Verein gegen die Schützenliste prüfen / check licence, name and club against the athlete list
+        if (!$err) {
+            foreach ([1, 2, 3] as $i) {
+                if ($m = athlete_check($team['p'][$i])) $err[] = t('Schütze/Schützin') . ' ' . $i . ': ' . $m;
+            }
+        }
+        // Doppelte Personen in der Mannschaft und im Durchgang / duplicate people in the team and in the session
+        if (!$err && $ses) {
+            foreach ([[1, 2], [1, 3], [2, 3]] as [$a, $c2]) {
+                $pa = $team['p'][$a];
+                $pc = $team['p'][$c2];
+                $sameName = mb_strtolower($pa['firstname'] . '|' . $pa['lastname'] . '|' . $pa['dob']) === mb_strtolower($pc['firstname'] . '|' . $pc['lastname'] . '|' . $pc['dob']);
+                if ($sameName || $pa['license'] === $pc['license']) $err[] = t('Schütze/Schützin %d und %d sind dieselbe Person.', $a, $c2);
+            }
+            foreach ($team['p'] as $i => $pf) {
+                $dob = $pf['dob'] !== '' ? $pf['dob'] : null;
+                $exists = q("SELECT 1 FROM reg_entries WHERE event_id=? AND session_id=? AND lower(firstname)=lower(?) AND lower(lastname)=lower(?) AND dob <=> ?",
+                    [$ev['id'], $ses['id'], $pf['firstname'], $pf['lastname'], $dob])->fetch();
+                if ($exists) $err[] = t('Schütze/Schützin') . ' ' . $i . ': ' . t('Diese Person ist für diesen Durchgang bereits angemeldet.');
+            }
+        }
+        if (!$err && $ses) {
+            $pdo = db();
+            $refs = [];
+            $purposes = [];
+            $pdo->beginTransaction();
+            try {
+                q("INSERT INTO reg_teams (event_id,session_id,name,created) VALUES (?,?,?,?)", [$ev['id'], $ses['id'], $team['name'], date('Y-m-d H:i:s')]);
+                $teamId = (int)$pdo->lastInsertId();
+                foreach ($team['p'] as $i => $pf) {
+                    $dob = $pf['dob'] !== '' ? $pf['dob'] : null;
+                    // Mannschaftsschützen brauchen bei ÖM/ÖSTM keinen Nachweis / team archers need no evidence at Austrian championships
+                    $sql = "INSERT INTO reg_entries (event_id,session_id,firstname,lastname,sex,dob,club,license,email,division,class,qtype,q1,q2,q3,qy,qe,club_code,lic_check,country,lang,consent_at,consent_media,team_id,qual_ok,qual_ok_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+                    q($sql, [$ev['id'], $ses['id'], $pf['firstname'], $pf['lastname'], $pf['sex'], $dob, $pf['club'], $pf['license'], $pf['email'], $pf['division'], $pf['class'],
+                        null, '', '', '', '', '', $pf['club_code'], $pf['lic_check'], '', lang(), date('Y-m-d H:i:s'), $media, $teamId, 0, '']);
+                    $newId = (int)$pdo->lastInsertId();
+                    $refs[$i] = ref_code((int)$ev['id'], $newId);
+                    $purposes[$i] = purpose_text($ev, $pf, $refs[$i]);
+                    log_event('anmeldung', (int)$ev['id'], $newId, $pf['lastname'] . ' ' . $pf['firstname'] . ', Mannschaft ' . $team['name'] . ', ' . ($ses['name'] ?: 'Durchgang ' . $ses['no']) . ', ' . $pf['division'] . '/' . $pf['class'], 'Teilnehmer/in');
+                }
+                $pdo->commit();
+            } catch (Throwable $x) {
+                $pdo->rollBack();
+                error_log('[anmeldung] Mannschaft: ' . $x->getMessage());
+                $err[] = t('Die Anmeldung konnte nicht gespeichert werden.');
+            }
+        }
+        if (!$err && $ses) {
+            // Eine Bestätigung an die Kontaktadresse mit allen drei Verwendungszwecken / one confirmation to the contact address with all three payment references
+            $first = $team['p'][1];
+            [$ms, $mb] = mail_render($ev, 'reg', lang(), mail_vars($ev, $first, $ses, $refs[1], lang()));
+            $extra = "\n\n" . t('Mannschaft') . ': ' . $team['name'] . "\n";
+            foreach ($team['p'] as $i => $pf) $extra .= $i . '. ' . $pf['lastname'] . ' ' . $pf['firstname'] . ' – ' . t('Verwendungszweck') . ': ' . $purposes[$i] . "\n";
+            send_mail($team['email'], $ms, $mb . $extra);
+            $o = owner_of($ev);
+            if ($o && $o['email'] !== '') {
+                $body = "Neue Mannschaftsanmeldung zu \"{$ev['title']}\"\n\nMannschaft: {$team['name']}\nDurchgang: " . ($ses['name'] ?: $ses['no']) . "\nE-Mail: {$team['email']}\n\n";
+                foreach ($team['p'] as $i => $pf) $body .= $i . '. ' . $pf['lastname'] . ' ' . $pf['firstname'] . ', ' . $pf['club'] . ', Lizenz ' . $pf['license'] . ', ' . $pf['division'] . '/' . $pf['class'] . ' (' . $refs[$i] . ")\n";
+                send_mail($o['email'], 'Neue Mannschaftsanmeldung: ' . $ev['title'], $body . "\nZahlung ist noch offen (Warteliste).");
+            }
+            $rows = [];
+            foreach ($team['p'] as $i => $pf) $rows[] = [$pf['lastname'] . ' ' . $pf['firstname'], $purposes[$i]];
+            $doneTeam = ['name' => $team['name'], 'rows' => $rows];
+            $team = null;
+        }
+    }
+    if ($isOpen && !$teamMode && $_SERVER['REQUEST_METHOD'] === 'POST') {
         post_guard();
         if (($_POST['website'] ?? '') !== '') exit;                              // Honeypot
         foreach (['firstname', 'lastname', 'dob', 'club', 'license', 'email', 'division', 'class', 'q1', 'q2', 'q3', 'qy', 'qe'] as $k) $f[$k] = trim((string)($_POST[$k] ?? ''));
@@ -88,12 +216,107 @@ if ($ev) {
         }
     }
 }
-page_head(t('Anmeldung'), $ev && count($events) > 1 ? '<a href="index.php">' . e(t('Alle Turniere')) . '</a>' : '');
+// Formular für die Mannschaftsanmeldung: Mannschaftsname, Durchgang, Kontakt-E-Mail und 3 Schützen
+// Form for the team registration: team name, session, contact e-mail and 3 archers
+function team_form(array $c): void {
+    $ev = $c['ev']; $opts = $c['opts']; $clubs = $c['clubs'];
+    $t = $c['team'] ?? ['name' => '', 'sid' => 0, 'email' => '', 'p' => []];
+    $docLink = $c['docLink'];
+    ?>
+    <details class="box regbox" open><summary><?= e(t('Mannschaft anmelden')) ?></summary>
+    <form method="post" class="reg"><?= tf() ?>
+      <input type="hidden" name="mode" value="team">
+      <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+
+      <section class="sec"><h3><span class="num">1</span><?= e(t('Mannschaft')) ?></h3>
+        <div class="grid">
+          <label class="wide"><?= e(t('Mannschaftsname')) ?><input name="team_name" maxlength="60" value="<?= e($t['name']) ?>" required></label>
+          <label><?= e(t('Durchgang')) ?><select name="sid" required><option value="">–</option>
+            <?php foreach ($c['sessions'] as $s) {
+                [$st, , $cap] = lists((int)$s['id']);
+                $open = session_is_open($ev, $s);
+                $label = ($s['name'] ?: t('Durchgang') . ' ' . $s['no']) . ' (' . count($st) . ($cap ? '/' . $cap : '') . ' ' . t('Starter') . ')' . ($open ? '' : ' – ' . t('Anmeldung geschlossen'));
+                echo '<option value="' . $s['id'] . '" data-div="' . e($s['divisions']) . '"' . ($open ? '' : ' disabled') . ((int)$t['sid'] === (int)$s['id'] ? ' selected' : '') . '>' . e($label) . '</option>';
+            } ?>
+          </select></label>
+          <label><?= e(t('E-Mail (nicht öffentlich)')) ?><input type="email" name="email" value="<?= e($t['email']) ?>" required></label>
+        </div></section>
+
+      <?php for ($i = 1; $i <= 3; $i++) {
+          $p = $t['p'][$i] ?? [];
+          $val = fn($k) => e($p[$k] ?? '');
+          $sexSel = fn($v) => (($p['sex'] ?? -1) === $v) ? 'selected' : '';
+          $cs = $p['club_sel'] ?? '';
+          ?>
+      <section class="sec"><h3><span class="num"><?= $i + 1 ?></span><?= e(t('Schütze/Schützin')) ?> <?= $i ?></h3>
+        <div class="grid">
+          <div><label><?= e(t('Lizenznummer')) ?><input name="s<?= $i ?>_license" maxlength="25" autocomplete="off" value="<?= $val('license') ?>" required></label>
+            <?php if (!empty($c['autofill'])) { ?><p class="hint" id="lichint<?= $i ?>"><?= e(t('Lizenznummer eingeben – Name und Verein werden automatisch ergänzt.')) ?></p><?php } ?></div>
+          <label><?= e(t('Vorname')) ?><input name="s<?= $i ?>_firstname" maxlength="30" value="<?= $val('firstname') ?>" required></label>
+          <label><?= e(t('Nachname')) ?><input name="s<?= $i ?>_lastname" maxlength="30" value="<?= $val('lastname') ?>" required></label>
+          <label><?= e(t('Geschlecht')) ?><select name="s<?= $i ?>_sex" required><option value="">–</option><option value="0" <?= $sexSel(0) ?>><?= e(t('Männlich')) ?></option><option value="1" <?= $sexSel(1) ?>><?= e(t('Weiblich')) ?></option></select></label>
+          <label><?= e(t('Geburtsdatum (optional)')) ?><input type="date" name="s<?= $i ?>_dob" value="<?= $val('dob') ?>"></label>
+          <?php if ($clubs) { ?>
+          <label><?= e(t('Verein')) ?><select name="s<?= $i ?>_club_code" required><option value="">–</option>
+            <?php foreach ($clubs as $cl) echo '<option value="' . e($cl['code']) . '"' . ($cs === (string)$cl['code'] ? ' selected' : '') . '>' . e($cl['name'] . ($cl['state_code'] !== '' ? ' (' . $cl['state_code'] . ')' : '')) . '</option>'; ?>
+            <option value="other"<?= $cs === 'other' ? ' selected' : '' ?>><?= e(t('Anderer Verein / Einzelstarter')) ?></option></select></label>
+          <label id="co<?= $i ?>"><?= e(t('Vereinsname (bei „Anderer Verein“ bzw. Ausland)')) ?><input name="s<?= $i ?>_club" maxlength="80" value="<?= $val('club') ?>"></label>
+          <?php } else { ?>
+          <label class="wide"><?= e(t('Verein')) ?><input name="s<?= $i ?>_club" maxlength="80" value="<?= $val('club') ?>"></label>
+          <?php } ?>
+          <label><?= e(t('Bogenklasse')) ?><select name="s<?= $i ?>_division" data-role="div" required><option value="">–</option>
+            <?php foreach ($opts['div'] as $id => $d) echo '<option value="' . e($id) . '"' . (($p['division'] ?? '') === (string)$id ? ' selected' : '') . '>' . e($id . ' – ' . $d) . '</option>'; ?></select></label>
+          <label><?= e(t('Altersklasse')) ?><select name="s<?= $i ?>_class" required><option value="">–</option>
+            <?php foreach ($opts['cls'] as $id => $d) echo '<option value="' . e($id) . '" data-sex="' . (int)($opts['clsex'][$id] ?? -1) . '"' . (($p['class'] ?? '') === (string)$id ? ' selected' : '') . '>' . e($id . ' – ' . $d) . '</option>'; ?></select></label>
+        </div></section>
+      <?php } ?>
+
+      <section class="sec"><h3><span class="num">5</span><?= e(t('Zustimmung')) ?></h3>
+        <div class="grid">
+          <label class="wide chk"><input type="checkbox" name="privacy" value="1" required> <span><?= str_replace('%s', '<a href="datenschutz.php" target="_blank" rel="noopener">' . e(t('Datenschutzerklärung')) . '</a>', e(t('Ich habe die %s gelesen und stimme zu, dass meine Angaben zur Durchführung des Turniers verarbeitet werden.'))) ?></span></label>
+          <label class="wide chk"><input type="checkbox" name="media" value="1" <?= $c['mediaReq'] ? 'required' : '' ?>> <span><?= str_replace('%s', $docLink !== '' ? $docLink : e(t('Ausschreibung')), e(t('Ich stimme der Nutzung von Foto-, Bild- und Filmmaterial (auch in sozialen Medien) durch den Veranstalter gemäß %s zu.'))) ?></span></label>
+        </div></section>
+
+      <button class="submit"><?= e(t('Mannschaft verbindlich anmelden')) ?></button>
+    </form>
+    <script>
+    (function(){
+      var s=document.querySelector('select[name=sid]');
+      function divs(){var o=s.options[s.selectedIndex],x=o&&o.dataset.div?o.dataset.div.split(','):null;
+        document.querySelectorAll('select[data-role=div]').forEach(function(d){
+          for(var i=0;i<d.options.length;i++){var v=d.options[i].value,ok=!x||!v||x.indexOf(v)>-1;d.options[i].hidden=!ok;d.options[i].disabled=!ok;}
+          if(d.selectedOptions[0]&&d.selectedOptions[0].disabled)d.value='';});}
+      s.addEventListener('change',divs);divs();
+      for(var n=1;n<=3;n++)(function(n){
+        var xs=document.querySelector('select[name=s'+n+'_sex]'),xc=document.querySelector('select[name=s'+n+'_class]'),cs=document.querySelector('select[name=s'+n+'_club_code]'),co=document.getElementById('co'+n);
+        function g(){var v=xs.value;for(var i=0;i<xc.options.length;i++){var o=xc.options[i],x=o.dataset.sex,ok=v===''||!x||x==='-1'||x===v;o.hidden=!ok;o.disabled=!ok;}
+          if(xc.selectedOptions[0]&&xc.selectedOptions[0].disabled)xc.value='';}
+        function c(){if(cs&&co)co.style.display=cs.value==='other'?'':'none';}
+        xs.addEventListener('change',g);g();if(cs){cs.addEventListener('change',c);c();}
+        <?php if (!empty($c['autofill'])) { ?>
+        var li=document.querySelector('input[name=s'+n+'_license]'),h=document.getElementById('lichint'+n);
+        li.addEventListener('change',function(){var v=li.value.trim();if(!v)return;
+          fetch('lookup.php?lic='+encodeURIComponent(v)+'&lang=<?= lang() ?>',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(r){
+            h.textContent=r.msg||'';h.className='hint'+(r.ok?' ok':'');if(!r.ok)return;
+            document.querySelector('input[name=s'+n+'_firstname]').value=r.first;document.querySelector('input[name=s'+n+'_lastname]').value=r.last;
+            if(r.sex===0||r.sex===1){xs.value=String(r.sex);xs.dispatchEvent(new Event('change'));}
+            if(cs){if(r.club_code&&cs.querySelector('option[value="'+r.club_code+'"]'))cs.value=r.club_code;else if(r.club){cs.value='other';document.querySelector('input[name=s'+n+'_club]').value=r.club;}c();}
+          }).catch(function(){});});
+        <?php } ?>
+      })(n);
+    })();
+    </script></details>
+    <?php
+}
+
+page_head(t('Anmeldung'), $ev && count($events) > 1 ? '<a class="navl" href="index.php">' . e(t('Alle Turniere')) . '</a>' : '');
 
 if (!$ev) {
     echo '<h2>' . e(t('Turniere')) . '</h2>';
     if (!$events) echo '<p>' . e(t('Derzeit sind keine Turniere veröffentlicht.')) . '</p>';
-    foreach ($events as $x) echo '<p><a class="big" href="?e=' . $x['id'] . '">' . e($x['title']) . '</a>' . ($x['kind'] === 'oem' ? ' <span class="tag">ÖM/ÖSTM</span>' : '') . (event_starts_later($x) ? ' <span class="tag">' . e(t('Anmeldung ab %s', fmt_date($x['reg_start']))) . '</span>' : ($x['is_open'] ? '' : ' <span class="tag">' . e(t('Anmeldung geschlossen')) . '</span>')) . '</p>';
+    echo '<div class="evlist">';
+    foreach ($events as $x) event_card($x);
+    echo '</div>';
     page_foot(); exit;
 }
 event_head($ev);
@@ -109,11 +332,22 @@ if ($done) {
        . ($pp !== '' ? '<p><a class="btn" href="' . e($pp) . '" target="_blank" rel="noopener noreferrer">' . e(t('Alternativ: mit PayPal bezahlen')) . '</a></p><p class="hint">' . e(t('Externer Link zu PayPal. Bitte den Verwendungszweck in der PayPal-Nachricht angeben. Die Zahlung wird manuell bestätigt.')) . '</p>' : '')
        . '</section>';
 }
+if ($doneTeam) {
+    $pp = paypal_url($ev);
+    echo '<section class="box ok"><h3>' . e(t('Mannschaftsanmeldung eingegangen')) . ' – ' . e($doneTeam['name']) . '</h3><p>' . e(t('Die Schützen stehen auf der Warteliste, bis die Zahlung je Schütze verbucht ist. Erst danach rücken sie in die Starterliste.')) . '</p>';
+    foreach ($doneTeam['rows'] as $row) echo '<div class="kv"><span>' . e($row[0]) . '</span><strong>' . e($row[1]) . '</strong></div>';
+    if ($ev['pay_info']) echo '<p>' . nl2br(e($ev['pay_info'])) . '</p>';
+    if ($pp !== '') echo '<p><a class="btn" href="' . e($pp) . '" target="_blank" rel="noopener noreferrer">' . e(t('Alternativ: mit PayPal bezahlen')) . '</a></p>';
+    echo '</section>';
+}
 if (!$isOpen) echo '<p class="msg err">' . e(event_starts_later($ev) ? t('Die Anmeldung öffnet am %s.', fmt_date($ev['reg_start'])) : t('Die Anmeldung ist geschlossen.')) . '</p>';
 elseif (!$sessions) echo '<p class="msg err">' . e(t('Für dieses Turnier sind noch keine Durchgänge angelegt.')) . '</p>';
 elseif (!array_filter($sessions, fn($s) => session_is_open($ev, $s))) echo '<p class="msg err">' . e(t('Für alle Durchgänge ist die Anmeldung geschlossen.')) . '</p>';
 else {
     foreach ($err as $m) echo '<p class="msg err">' . e($m) . '</p>';
+    if ($teamMode) {
+        team_form(['ev' => $ev, 'sessions' => $sessions, 'opts' => $opts, 'clubs' => $clubs, 'team' => $team, 'mediaReq' => $mediaReq, 'docLink' => doc_link($ev), 'autofill' => $autofill]);
+    } else {
     $v = fn($k) => e($f[$k] ?? '');
     $selCls = implode('', array_map(fn($id, $d) => '<option value="' . e($id) . '" data-sex="' . (int)($opts['clsex'][$id] ?? -1) . '"' . (($f['class'] ?? '') === (string)$id ? ' selected' : '') . '>' . e($id . ' – ' . $d) . '</option>', array_keys($opts['cls']), $opts['cls']));
     $sel = fn(array $o, string $k) => implode('', array_map(fn($id, $d) => '<option value="' . e($id) . '"' . (($f[$k] ?? '') === (string)$id ? ' selected' : '') . '>' . e($id . ' – ' . $d) . '</option>', array_keys($o), $o));
@@ -211,6 +445,7 @@ else {
     })();
     </script></details>
     <?php
+    }
 }
 
 foreach ($sessions as $s) {

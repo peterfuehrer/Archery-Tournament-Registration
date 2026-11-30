@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.15-16 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-3 */
 // Diagnose für Administratoren: prüft Dateistand, Datenbank und ruft admin.php?p=master selbst auf.
 require __DIR__ . '/lib.php';
 if (role() !== 'admin') { http_response_code(403); exit('Nur für Administratoren (bitte zuerst im Backend anmelden).'); }
@@ -50,7 +50,7 @@ else {
     $add('Selbsttest admin.php?p=master', ($http_response_header[0] ?? '?') . ' · Seite ' . strlen($body) . ' Byte · Inhalt: ' . (str_contains($body, 'Stammdaten: Schützen und Vereine') ? 'Überschrift vorhanden' : 'Überschrift FEHLT') . ' · Textauszug: „' . mb_substr($main, 0, 160) . '“', str_contains($body, 'Stammdaten: Schützen und Vereine'));
 }
 @session_start();
-page_head('Diagnose', '<a href="admin.php">Zum Backend</a>');
+page_head('Diagnose', '<a class="navl" href="admin.php">Zum Backend</a>');
 echo '<h2>Diagnose</h2><div class="box scroll"><table><tbody>';
 foreach ($rows as [$k, $v, $ok]) echo '<tr><th>' . e($k) . '</th><td>' . ($ok === null ? '' : ($ok ? '<span class="tag paid">OK</span> ' : '<span class="tag open">Problem</span> ')) . e($v) . '</td></tr>';
 echo '</tbody></table></div>';
