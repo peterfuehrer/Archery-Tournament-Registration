@@ -753,6 +753,7 @@ if ($p === 'events') {
     elseif (role() === 'auswerter') $rows = q("$sql WHERE v.owner_id=? OR v.id IN (SELECT event_id FROM reg_event_scorers WHERE user_id=?) ORDER BY v.id DESC", [uid(), uid()])->fetchAll();
     elseif (role() === 'kassier') $rows = q("$sql WHERE v.id IN (SELECT event_id FROM reg_event_users WHERE user_id=?) ORDER BY v.id DESC", [uid()])->fetchAll();
     else $rows = q("$sql ORDER BY v.id DESC")->fetchAll();
+    $rows = sort_events_by_date($rows);
     echo ('<h2>' . t('Turniere') . '</h2><div class="box scroll"><table><thead><tr><th>' . t('Titel') . '</th><th>' . t('Status') . '</th><th>' . t('Organisationsleitung') . '</th><th></th></tr></thead><tbody>');
     if (!$rows) echo ('<tr><td colspan="4" class="empty">' . t('Keine Turniere')) . (in_array(role(), ['kassier', 'auswerter', 'turnierorga'], true) ? (' ' . t('zugewiesen')) : '') . '.</td></tr>';
     foreach ($rows as $r) {
@@ -923,8 +924,8 @@ if ($p === 'entries') {
        . ($cash && athletes_loaded() ? '<form method="post" class="inl">' . tf() . '<input type="hidden" name="a" value="athlete_sync"><input type="hidden" name="id" value="' . $ev['id'] . ('"><button class="sm">' . t('Schützenabgleich (Lizenzen)') . '</button></form> ') : '')
        . $bulkClubBtn
        . '<a class="btn sm ghost" href="?p=csv&id=' . $ev['id'] . ($fq !== '' ? '&' . $fq : '') . ('">' . t('CSV exportieren')) . ($fq !== '' ? (' ' . t('(gefiltert)')) : '') . '</a> <a class="btn sm ghost" href="?p=stats&id=' . $ev['id'] . ('">' . t('Statistik') . '</a> ')
-       . (can_event($ev) ? '<a class="btn sm ghost" href="?p=resods&id=' . $ev['id'] . ('">' . t('Ergebnisliste (ODS)') . '</a> ') : '')
        . ($cash ? '<a class="btn sm ghost" href="?p=mail&id=' . $ev['id'] . ($fq !== '' ? '&' . $fq : '') . ('">' . t('Rundmail')) . ($fq !== '' ? (' ' . t('an Filterauswahl')) : '') . '</a> ' : '') . '<a class="btn sm ghost" href="?p=log&id=' . $ev['id'] . ('">' . t('Protokoll') . '</a>')
+       . (can_event($ev) ? ' <a class="btn sm" href="?p=resods&id=' . $ev['id'] . ('">' . t('Ergebnisliste (ODS)') . '</a>') : '')
        . filter_form($ev, 'entries', $allRows, $f, t('Filtern'))
        . '<p class="info">' . ($fq !== '' ? count($rows) . (' ' . t('von') . ' ') . count($allRows) . (' ' . t('Anmeldungen (gefiltert)')) : count($allRows) . (' ' . t('Anmeldungen'))) . '</p>'
        . ('<div class="box scroll"><table><thead><tr><th>' . t('Durchgang') . '</th><th>' . t('Name') . '</th><th>' . t('Verein') . '</th><th>' . t('Lizenz') . '</th><th>' . t('Bogen-/Altersklasse') . '</th><th>' . t('E-Mail') . '</th>') . ($oem ? ('<th>' . t('Nachweis') . '</th>') : '') . ('<th>' . t('Status') . '</th><th>' . t('Zahlung') . '</th><th>' . t('in ianseo') . '</th>') . ($cash ? '<th></th>' : '') . '</tr></thead><tbody>';

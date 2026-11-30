@@ -343,6 +343,22 @@ function event_when_where(array $ev): array {
     $date = ($from === $to) ? $from : trim($from . ' – ' . $to, ' –');
     return [$date, trim((string)($t['ToWhere'] ?? '')), event_organizer($t)];
 }
+// Turnierbeginn aus ianseo (für die Sortierung); ohne Datum = ganz unten / start date from ianseo (for sorting); no date = last
+function event_start_date(array $ev): string {
+    static $c = [];
+    $k = (int)$ev['id'];
+    if (!isset($c[$k])) {
+        $d = '';
+        try { $d = (string)q("SELECT ToWhenFrom FROM Tournament WHERE ToId=?", [$ev['to_id']])->fetchColumn(); } catch (Throwable $x) {}
+        $c[$k] = ($d === '' || strncmp($d, '0000', 4) === 0) ? '9999-99-99' : $d;
+    }
+    return $c[$k];
+}
+// Turniere nach Datum aufsteigend: frühestes zuerst, z. B. 1.12. vor 31.12. / tournaments by date, earliest first
+function sort_events_by_date(array $rows): array {
+    usort($rows, fn($a, $b) => [event_start_date($a), (int)$a['id']] <=> [event_start_date($b), (int)$b['id']]);
+    return $rows;
+}
 // Eine Turnierkarte für die Startseite / one tournament card for the start page
 function event_card(array $ev): void {
     [$date, $where, $org] = event_when_where($ev);

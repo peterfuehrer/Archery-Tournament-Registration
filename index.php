@@ -1,7 +1,7 @@
 <?php
 /* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-3 */
 require __DIR__ . '/lib.php';
-$events = q("SELECT * FROM reg_events WHERE published=1 ORDER BY id DESC")->fetchAll();
+$events = sort_events_by_date(q("SELECT * FROM reg_events WHERE published=1 ORDER BY id DESC")->fetchAll());
 $ev = null; $eid = (int)($_GET['e'] ?? 0);
 foreach ($events as $x) if ($x['id'] == $eid || (!$eid && count($events) == 1)) $ev = $x;
 
