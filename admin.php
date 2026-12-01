@@ -6,6 +6,71 @@ if (!COOKIES_OK) need_cookies();
 $p = (string)($_GET['p'] ?? 'events');
 if ($p === 'logout') { session_destroy(); go('admin.php'); }
 
+// ---- Passwort vergessen / zurücksetzen (ohne Login) -------------------------
+function pw_user_by_token(string $t): ?array {
+    if (!preg_match('/^[0-9a-f]{64}$/', $t)) return null;
+    return q("SELECT u.* FROM reg_pwreset r JOIN reg_users u ON u.id=r.user_id WHERE r.token=? AND r.expires>?", [hash('sha256', $t), time()])->fetch() ?: null;
+}
+if (!uid() && in_array($p, ['forgot', 'reset'], true)) {
+    db()->exec("CREATE TABLE IF NOT EXISTS reg_pwreset (token CHAR(64) PRIMARY KEY, user_id INT NOT NULL, expires INT NOT NULL, KEY u (user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    q("DELETE FROM reg_pwreset WHERE expires < ?", [time()]);
+    $tok = (string)($_POST['t'] ?? $_GET['t'] ?? '');
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        post_guard();
+        if ($p === 'forgot') {
+            if (!rate_limit('pwforgot', 5, 3600)) { flash(t('Zu viele Anfragen – bitte später erneut versuchen.'), 'err'); go('admin.php?p=forgot'); }
+            $ident = trim((string)($_POST['u'] ?? ''));
+            if ($ident !== '') {
+                $base = (!empty($_SERVER['HTTPS']) ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . rtrim(dirname((string)$_SERVER['SCRIPT_NAME']), '/');
+                foreach (q("SELECT * FROM reg_users WHERE username=? OR (email<>'' AND lower(email)=lower(?)) LIMIT 3", [$ident, $ident])->fetchAll() as $u) {
+                    if (!filter_var($u['email'], FILTER_VALIDATE_EMAIL)) continue;
+                    $raw = bin2hex(random_bytes(32));
+                    q("DELETE FROM reg_pwreset WHERE user_id=?", [$u['id']]);
+                    q("INSERT INTO reg_pwreset (token,user_id,expires) VALUES (?,?,?)", [hash('sha256', $raw), $u['id'], time() + 3600]);
+                    $body = t('Hallo %s,', $u['fullname'] !== '' ? $u['fullname'] : $u['username']) . "\n\n"
+                          . t('für dein Konto „%s“ wurde ein neues Passwort angefordert. Dieser Link ist eine Stunde gültig:', $u['username']) . "\n\n"
+                          . $base . '/admin.php?p=reset&t=' . $raw . "\n\n"
+                          . t('Wenn du das nicht warst, ignoriere diese E-Mail – dein Passwort bleibt unverändert.');
+                    $err = send_mail($u['email'], t('Passwort zurücksetzen'), $body);
+                    if ($err !== null) error_log('[anmeldung] Passwort-Reset-Mail: ' . $err);
+                }
+            }
+            flash(t('Falls ein passendes Konto mit hinterlegter E-Mail-Adresse existiert, wurde ein Link zum Zurücksetzen gesendet.'));
+            go('admin.php');
+        }
+        // p === 'reset'
+        $u = pw_user_by_token($tok);
+        if (!$u) { flash(t('Der Link ist ungültig oder abgelaufen.'), 'err'); go('admin.php?p=forgot'); }
+        $pw = (string)($_POST['p1'] ?? '');
+        if (strlen($pw) < 6 || $pw !== (string)($_POST['p2'] ?? '')) {
+            flash(t('Passwort muss mindestens 6 Zeichen haben und identisch wiederholt werden.'), 'err');
+            go('admin.php?p=reset&t=' . rawurlencode($tok));
+        }
+        q("UPDATE reg_users SET pw=? WHERE id=?", [password_hash($pw, PASSWORD_DEFAULT), $u['id']]);
+        q("DELETE FROM reg_pwreset WHERE user_id=?", [$u['id']]);
+        flash(t('Passwort geändert. Bitte anmelden.'));
+        go('admin.php');
+    }
+    page_head(t('Passwort vergessen'));
+    if ($p === 'forgot') { ?>
+    <h2><?= t('Passwort vergessen') ?></h2>
+    <form method="post" class="stack"><?= tf() ?>
+      <label><?= t('Benutzername oder E-Mail-Adresse') ?><input name="u" required autofocus autocomplete="username"></label>
+      <button><?= t('Link zum Zurücksetzen senden') ?></button></form>
+    <p><a href="admin.php"><?= t('Zurück zum Login') ?></a></p>
+    <?php } elseif (!pw_user_by_token($tok)) { ?>
+    <h2><?= t('Passwort zurücksetzen') ?></h2>
+    <p class="msg err"><?= t('Der Link ist ungültig oder abgelaufen.') ?></p>
+    <p><a href="admin.php?p=forgot"><?= t('Passwort vergessen') ?></a></p>
+    <?php } else { ?>
+    <h2><?= t('Passwort zurücksetzen') ?></h2>
+    <form method="post" class="stack"><?= tf() ?><input type="hidden" name="t" value="<?= e($tok) ?>">
+      <label><?= t('Neues Passwort (min. 6 Zeichen)') ?><input type="password" name="p1" minlength="6" required autofocus autocomplete="new-password"></label>
+      <label><?= t('Passwort wiederholen') ?><input type="password" name="p2" minlength="6" required autocomplete="new-password"></label>
+      <button><?= t('Speichern') ?></button></form>
+    <?php }
+    page_foot(); exit;
+}
 // ---- Login ----------------------------------------------------------------
 if (!uid()) {
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -20,6 +85,7 @@ if (!uid()) {
       <label><?= t('Benutzername') ?><input name="u" required autofocus></label>
       <label><?= t('Passwort') ?><input name="p" type="password" required></label>
       <button><?= t('Anmelden') ?></button></form>
+    <p><a href="admin.php?p=forgot"><?= t('Passwort vergessen?') ?></a></p>
     <?php page_foot(); exit;
 }
 if (role() === '') { session_destroy(); go('admin.php'); }
