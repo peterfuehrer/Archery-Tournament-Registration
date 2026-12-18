@@ -1,5 +1,5 @@
 Turnier-Anmeldeplattform für ianseo / Tournament registration platform for ianseo
-Copyright (C) 2026 Peter Führer – Version 2026.11.30-7
+Copyright (C) 2026 Peter Führer – Version 2026.12.17-3
 
 Dieses Projekt ist freie Software und wird unter der GNU AGPLv3 veröffentlicht. Die AGPLv3 ist eine von der
 Open Source Initiative (OSI) anerkannte Lizenz; das Projekt entspricht den Kriterien der Open Source Definition. Lizenztext: Datei LICENSE.
@@ -34,7 +34,9 @@ STAMMDATEN-CSV (Backend -> Stammdaten): Lizenznummer; Vorname; Nachname; Vereins
   werden ignoriert). Optional (Einstellungen -> Funktionen): Name und Verein nach Eingabe der Lizenznummer automatisch ergänzen.
 - Vereine werden in ianseo mit dem Namen aus der Vereinsliste (ohne automatisch ergänztes Bundesland-Kürzel) und der Vereinsnummer als Code angelegt.
 
-ANMELDUNGEN: Export/Import je Turnier (CSV, gleiches Format). Lizenzfreie Teilnahme (LL1, LL2 …) je Turnier aktivierbar. Ausländische Schützen: Haken im Formular, Land (IOC-Code).
+LIZENZPFLICHT: Ist "Lizenzfreie Teilnahme möglich" nicht angehakt, wird eine Anmeldung nur angenommen, wenn die Lizenz anhand der Stammdaten (lokale Liste, SQL, API) einer Person zugeordnet werden kann; sonst erscheint "... kann keiner Lizenz zugeordnet werden, bitte wenden Sie sich an die Organisationsleitung." Gilt auch für Mannschaften; ausländische Schützen (falls zugelassen) sind ausgenommen; ohne eingerichtete Lizenzquelle wird nichts blockiert.
+SCHRIFT: Fira Sans (SIL OFL 1.1), lokal in assets/ – keine externen Dienste, Lizenztext assets/fira-sans-LICENSE.txt.
+ANMELDUNGEN: Export/Import je Turnier (CSV, gleiches Format). Lizenzfreie Teilnahme (LL1, LL2 …) je Turnier aktivierbar. Ausländische Schützen: Haken im Formular, Land (IOC-Code). Je Turnier abschaltbar (Turnier-Einstellungen -> Grunddaten -> "Ausländische Schützen zulassen", Standard: ein).
 PAYPAL (optional): je Turnier "PayPal.Me-Name" und Startgeld – es wird nur ein Link angezeigt (keine Skripte, keine Cookies).
 SPRACHE: DE | EN (Flaggen rechts oben, auch im Backend). Übersetzungen: lang_en.php (öffentliche Seite) und lang_admin_en.php (Backend). Protokolleinträge, CSV-Spaltenköpfe des Anmelde-Exports und Mails an die Organisation bleiben deutsch.
 DATENSCHUTZ: datenschutz.php zeigt ausschließlich den im Backend eingetragenen Text (kein Standardtext; Einstellungen -> Impressum und Datenschutz), Cookie-Hinweis mit Akzeptieren/Ablehnen (Cookies für Sitzung und Sprache nur nach Zustimmung; ohne Zustimmung keine Cookies – Anmeldung zu Turnieren funktioniert weiter, Backend und Installation brauchen Cookies), Impressum und Datenschutz-Zusätze (Markdown, Text oder HTML). Bitte rechtlich prüfen lassen.
@@ -88,7 +90,9 @@ ROLES
 
 MASTER DATA CSV: licence number; first name; last name; club number; club name; state code; state name. Registration checks licence number, name AND club
 (case, accents and spaces are ignored). Optional auto-fill of name and club after entering the licence number (Settings -> Features).
-Registrations: export/import per tournament (CSV). Licence-free participation (LL1, LL2 …) per tournament. Foreign archers: tick-box, country (IOC code).
+LICENCE REQUIRED: unless "Lizenzfreie Teilnahme möglich" is ticked, a registration is only accepted if the licence can be matched to a person in the master data (local list, SQL, API); otherwise the message "... cannot be matched to a licence, please contact the organiser" is shown. Applies to teams too; foreign archers (if allowed) are exempt; nothing is blocked if no licence source is set up.
+FONT: Fira Sans (SIL OFL 1.1), self-hosted in assets/ – no external services, licence text assets/fira-sans-LICENSE.txt.
+Registrations: export/import per tournament (CSV). Licence-free participation (LL1, LL2 …) per tournament. Foreign archers: tick-box, country (IOC code). Can be switched off per tournament (tournament settings -> basic data, default: on).
 PayPal (optional): per tournament "PayPal.Me name" and entry fee – a plain link only (no scripts, no cookies).
 LANGUAGE: DE | EN (flags top right, also in the back office). Translations: lang_en.php (public site) and lang_admin_en.php (back office). Log entry details, CSV column headers of the registration export and mails to the organiser stay German.
 PRIVACY: datenschutz.php shows only the text entered in the back office (no default text; Settings -> Legal notice and privacy), cookie notice with Accept/Decline (session and language cookies only after consent; without consent no cookies – tournament registration keeps working, back office and installer need cookies), legal notice and privacy additions (Markdown, plain text or HTML). Please have it reviewed legally.

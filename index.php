@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-7 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.12.17-3 */
 require __DIR__ . '/lib.php';
 $events = sort_events_by_date(q("SELECT * FROM reg_events WHERE published=1 ORDER BY id DESC")->fetchAll());
 $ev = null; $eid = (int)($_GET['e'] ?? 0);
@@ -81,6 +81,7 @@ if ($ev) {
         if (!$err) {
             foreach ([1, 2, 3] as $i) {
                 if ($m = athlete_check($team['p'][$i])) $err[] = t('Schütze/Schützin') . ' ' . $i . ': ' . $m;
+                elseif ($m = licence_required_error($ev, $team['p'][$i])) $err[] = $m;
             }
         }
         // Doppelte Personen in der Mannschaft und im Durchgang / duplicate people in the team and in the session
@@ -148,7 +149,7 @@ if ($ev) {
         if (($_POST['website'] ?? '') !== '') exit;                              // Honeypot
         foreach (['firstname', 'lastname', 'dob', 'club', 'license', 'email', 'division', 'class', 'q1', 'q2', 'q3', 'qy', 'qe'] as $k) $f[$k] = trim((string)($_POST[$k] ?? ''));
         $f['sex'] = (int)($_POST['sex'] ?? -1); $f['sid'] = (int)($_POST['sid'] ?? 0); $f['qtype'] = (int)($_POST['qtype'] ?? 0);
-        $foreign = !empty($_POST['foreign']);                                     // Ausländer: keine österreichische Lizenzprüfung
+        $foreign = !empty($ev['allow_foreign']) && !empty($_POST['foreign']);                                     // Ausländer: keine österreichische Lizenzprüfung
         $f['country'] = $foreign ? strtoupper(trim((string)($_POST['country'] ?? ''))) : '';
         $f['club_sel'] = trim((string)($_POST['club_code'] ?? '')); $f['club_code'] = '';
         if ($clubs && !$foreign) {
@@ -193,6 +194,7 @@ if ($ev) {
         if ($mediaReq && !$media) $err[] = t('Bitte der Nutzung von Foto-, Bild- und Filmmaterial gemäß Ausschreibung zustimmen.');
         $dob = $f['dob'] !== '' ? $f['dob'] : null;
         if (!$err && !$nolic && !$foreign && ($m = athlete_check($f))) $err[] = $m;   // Lizenz, Name UND Verein gegen die Schützenliste
+        elseif (!$err && !$foreign && ($m = licence_required_error($ev, $f))) $err[] = $m;   // ohne Lizenzzuordnung keine Anmeldung
         if (!$err && $ses && q("SELECT 1 FROM reg_entries WHERE event_id=? AND session_id=? AND lower(firstname)=lower(?) AND lower(lastname)=lower(?) AND dob <=> ?",
                 [$ev['id'], $ses['id'], $f['firstname'], $f['lastname'], $dob])->fetch()) $err[] = t('Diese Person ist für diesen Durchgang bereits angemeldet.');
         if (!$err && $ses) {
@@ -360,12 +362,16 @@ else {
 
       <section class="sec"><h3><span class="num">1</span><?= e(t('Lizenz')) ?></h3>
         <div class="grid">
+          <?php if ($ev['allow_foreign']) { ?>
           <label class="wide chk"><input type="checkbox" name="foreign" id="foreign" value="1" <?= $foreign ? 'checked' : '' ?>> <?= e(t('Ausländische/r Schütze/in (keine österreichische Lizenz)')) ?></label>
+          <?php } ?>
           <div><label><?= e($ev['allow_nolic'] ? t('Lizenznummer') : t('Lizenznummer (optional)')) ?><input name="license" id="licin" maxlength="25" autocomplete="off" value="<?= $v('license') ?>"></label>
             <?php if ($autofill) { ?><p class="hint" id="lichint"><?= e(t('Lizenznummer eingeben – Name und Verein werden automatisch ergänzt.')) ?></p><?php } ?>
             <?php if ($ev['allow_nolic']) { ?><label class="chk"><input type="checkbox" name="nolic" id="nolic" value="1" <?= !empty($_POST['nolic']) ? 'checked' : '' ?>> <?= e(t('Keine Lizenz – Nummer wird automatisch vergeben (LL1, LL2, …)')) ?></label><?php } ?></div>
+          <?php if ($ev['allow_foreign']) { ?>
           <label id="countrybox"><?= e(t('Land (3-Buchstaben-Code, z. B. GER)')) ?><input name="country" id="country" list="countries" maxlength="3" style="text-transform:uppercase" value="<?= $v('country') ?>"></label>
           <datalist id="countries"><?php foreach (ioc_countries() as $code => $nm) echo '<option value="' . $code . '">' . e($nm[lang() === 'en' ? 1 : 0]) . '</option>'; ?></datalist>
+          <?php } ?>
         </div></section>
 
       <section class="sec"><h3><span class="num">2</span><?= e(t('Persönliche Daten')) ?></h3>
@@ -383,7 +389,7 @@ else {
           <label><?= e(t('Verein')) ?><select name="club_code" id="clubsel" required><option value="">–</option>
             <?php foreach ($clubs as $c) echo '<option value="' . e($c['code']) . '"' . ($cs === (string)$c['code'] ? ' selected' : '') . '>' . e($c['name'] . ($c['state_code'] !== '' ? ' (' . $c['state_code'] . ')' : '')) . '</option>'; ?>
             <option value="other"<?= $cs === 'other' ? ' selected' : '' ?>><?= e(t('Anderer Verein / Einzelstarter')) ?></option></select></label>
-          <label id="clubother"><?= e(t('Vereinsname (bei „Anderer Verein“ bzw. Ausland)')) ?><input name="club" id="clubname" maxlength="80" value="<?= $v('club') ?>"></label>
+          <label id="clubother"><?= e($ev['allow_foreign'] ? t('Vereinsname (bei „Anderer Verein“ bzw. Ausland)') : t('Vereinsname (bei „Anderer Verein“)')) ?><input name="club" id="clubname" maxlength="80" value="<?= $v('club') ?>"></label>
         <?php } else { ?>
           <label class="wide"><?= e(t('Verein')) ?><input name="club" list="clubs" maxlength="80" value="<?= $v('club') ?>"></label>
           <datalist id="clubs"><?php try { foreach (q("SELECT DISTINCT CoName FROM Countries WHERE CoTournament=? AND CoName<>'' ORDER BY CoName", [$ev['to_id']]) as $c) echo '<option value="' . e($c['CoName']) . '">'; } catch (Throwable $x) {} ?></datalist>
@@ -420,10 +426,10 @@ else {
     <script>
     (function(){
       var q=function(i){return document.getElementById(i)},fo=q('foreign'),cs=q('clubsel'),co=q('clubother'),cb=q('countrybox'),cn=q('country'),nl=q('nolic'),li=q('licin');
-      function a(){var F=fo.checked;cb.style.display=F?'':'none';cn.required=F;if(!F)cn.value='';
+      function a(){var F=!!(fo&&fo.checked);if(cb){cb.style.display=F?'':'none';cn.required=F;if(!F)cn.value='';}
         if(cs){cs.disabled=F;cs.required=!F;if(co)co.style.display=(F||cs.value==='other')?'':'none';}
         if(nl){li.required=!nl.checked&&!F;li.disabled=nl.checked;if(nl.checked)li.value='';}}
-      fo.addEventListener('change',a);if(cs)cs.addEventListener('change',a);if(nl)nl.addEventListener('change',a);a();
+      if(fo)fo.addEventListener('change',a);if(cs)cs.addEventListener('change',a);if(nl)nl.addEventListener('change',a);a();
       var s=document.querySelector('select[name=sid]'),d=document.querySelector('select[name=division]');
       function f(){var o=s.options[s.selectedIndex],x=o&&o.dataset.div?o.dataset.div.split(','):null;
         for(var i=0;i<d.options.length;i++){var v=d.options[i].value,ok=!x||!v||x.indexOf(v)>-1;d.options[i].hidden=!ok;d.options[i].disabled=!ok;}
@@ -435,7 +441,7 @@ else {
       if(xs&&xc){xs.addEventListener('change',g2);g2();}
       <?php if ($autofill) { ?>
       var h=q('lichint');
-      li.addEventListener('change',function(){var v=li.value.trim();if(!v||fo.checked||li.disabled)return;
+      li.addEventListener('change',function(){var v=li.value.trim();if(!v||(fo&&fo.checked)||li.disabled)return;
         fetch('lookup.php?lic='+encodeURIComponent(v)+'&lang=<?= lang() ?>',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(r){
           h.textContent=r.msg||'';h.className='hint'+(r.ok?' ok':'');if(!r.ok)return;
           q('fn').value=r.first;q('ln').value=r.last;if(r.sex===0||r.sex===1){var sx=document.querySelector('select[name=sex]');if(sx){sx.value=String(r.sex);sx.dispatchEvent(new Event('change'));}}

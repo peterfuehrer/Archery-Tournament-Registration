@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.11.30-7 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.12.17-3 */
 // Englische Übersetzungen (Schlüssel = deutscher Originaltext). Fehlt ein Eintrag, wird der deutsche Text angezeigt.
 return [
     'Bitte einen Verein wählen (oder „Anderer Verein“).' => 'Please choose a club (or "Other club").',
@@ -211,4 +211,6 @@ return [
     'Zu viele Anfragen – bitte später erneut versuchen.' => 'Too many requests – please try again later.',
     'Lizenznummer nicht in der Lizenzliste gefunden. Bitte Daten selbst eingeben.' => 'Licence number not found in the licence list. Please enter your details yourself.',
     'Daten aus der Lizenzliste übernommen – bitte prüfen.' => 'Details taken from the licence list – please check.',
+    'Vereinsname (bei „Anderer Verein“)' => 'Club name (for "Other club")',
+    '%s kann keiner Lizenz zugeordnet werden, bitte wenden Sie sich an die Organisationsleitung.' => '%s cannot be matched to a licence, please contact the organiser.',
 ];

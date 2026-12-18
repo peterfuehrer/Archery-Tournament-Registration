@@ -1,6 +1,6 @@
 <?php
 /*
- * Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – Version 2026.11.30-7
+ * Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – Version 2026.12.17-3
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -10,7 +10,7 @@
  */
 declare(strict_types=1);
 // Copyright (C) 2026 Peter Führer – nur als Vermerk im Quelltext, wird nicht auf den Seiten angezeigt.
-const APP_VERSION = '2026.11.30-7';
+const APP_VERSION = '2026.12.17-3';
 // Konfiguration (enthält die Datenbank-Zugangsdaten): bevorzugt außerhalb des Web-Ordners, sonst config.php im Plattform-Ordner
 function config_file(): ?string {
     foreach ([(string)getenv('ANMELDUNG_CONFIG'), dirname(__DIR__) . '/anmeldung-config-' . substr(md5(__DIR__), 0, 8) . '.php', __DIR__ . '/config.php'] as $p)
@@ -102,9 +102,9 @@ function fmt_date($d): string {
 }
 
 // ---- Schema (Updates laufen automatisch) -----------------------------------
-function schema_marker(): string { global $CFG; return sys_get_temp_dir() . '/atr_schema19_' . substr(md5(__DIR__ . json_encode($CFG['db'] ?? [])), 0, 16); }
+function schema_marker(): string { global $CFG; return sys_get_temp_dir() . '/atr_schema20_' . substr(md5(__DIR__ . json_encode($CFG['db'] ?? [])), 0, 16); }
 function ensure_schema(): void {
-    if (($_SESSION['schema_v'] ?? 0) === 19 || (!COOKIES_OK && is_file(schema_marker()))) return;
+    if (($_SESSION['schema_v'] ?? 0) === 20 || (!COOKIES_OK && is_file(schema_marker()))) return;
     try {
         $db = db();
         $db->exec("CREATE TABLE IF NOT EXISTS reg_settings (k VARCHAR(40) PRIMARY KEY, v TEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
@@ -143,6 +143,7 @@ function ensure_schema(): void {
             ['reg_clubs', 'short', "VARCHAR(30) NOT NULL DEFAULT ''"],
             ['reg_events', 'allow_nolic', "TINYINT NOT NULL DEFAULT 0"],
             ['reg_events', 'nolic_next', "INT NOT NULL DEFAULT 1"],
+            ['reg_events', 'allow_foreign', "TINYINT NOT NULL DEFAULT 1"],   // Ausländer zulassen / allow foreign archers
             ['reg_sessions', 'divisions', "VARCHAR(255) NOT NULL DEFAULT ''"],
             ['reg_entries', 'qtype', "TINYINT NULL"],
             ['reg_entries', 'q1', "VARCHAR(150) NOT NULL DEFAULT ''"],
@@ -173,8 +174,8 @@ function ensure_schema(): void {
         // Team registration is now its own tournament kind (kind='team'): old tournaments with the checkbox "team registration possible" are converted.
         $db->exec("UPDATE reg_events SET kind='team' WHERE team_reg=1 AND kind='normal'");
         $db->exec("UPDATE reg_events SET team_reg=0 WHERE team_reg=1");
-        $_SESSION['schema_v'] = 19;
-        if (!COOKIES_OK) @file_put_contents(schema_marker(), '19');
+        $_SESSION['schema_v'] = 20;
+        if (!COOKIES_OK) @file_put_contents(schema_marker(), '20');
     } catch (Throwable $x) { error_log('[anmeldung] Schema: ' . $x->getMessage()); }
 }
 function setting(string $k): string {
@@ -418,7 +419,7 @@ function event_head(array $ev): void {
     elseif ($where !== '') $items[] = [t('Ort'), e($where)];
     if (!empty($ev['reg_start'])) $items[] = [t('Anmeldestart'), e(fmt_date($ev['reg_start']))];
     if (!empty($ev['deadline'])) $items[] = [t('Anmeldeschluss'), e(fmt_date($ev['deadline']))];
-    if ($o) $items[] = [t('Organisation'), e($o['fullname'] !== '' ? $o['fullname'] : $o['username']) . ($o['email'] !== '' ? ' · <a href="mailto:' . e($o['email']) . '">' . e($o['email']) . '</a>' : '')];
+    if ($o) $items[] = [t('Organisation'), e($o['fullname'] !== '' ? $o['fullname'] : $o['username']) . ($o['email'] !== '' ? '<br><a class="mail" href="mailto:' . e($o['email']) . '">' . e($o['email']) . '</a>' : '')];
     $img = event_logo($ev, 'evlogo');
     echo '<section class="evhead"><div class="evbody"><h2>' . e($ev['title']) . kind_tag($ev) . '</h2><dl>';
     foreach ($items as [$k, $v]) echo '<div><dt>' . $k . '</dt><dd>' . $v . '</dd></div>';
@@ -1329,6 +1330,14 @@ function athlete_check(array &$f, bool $api = true): ?string {
     }
     if ($f['club'] === '' && $f['club_code'] === '' && $a['club_code'] !== '' && ($c = club_by_code($a['club_code']))) { $f['club_code'] = $c['code']; $f['club'] = $c['name']; }
     return null;
+}
+// Ohne "Lizenzfreie Teilnahme möglich" muss die Lizenz anhand der Stammdaten (lokale Liste, SQL, API) zuordenbar sein. Rückgabe: Fehlertext oder null.
+// Without "licence-free participation" the licence must be assignable from the master data (local list, SQL, API). Returns: error text or null.
+// Ist gar keine Lizenzquelle eingerichtet, wird nichts blockiert / if no licence source is set up nothing is blocked.
+function licence_required_error(array $ev, array $f): ?string {
+    if (!empty($ev['allow_nolic']) || !athletes_available()) return null;
+    if (in_array($f['lic_check'] ?? '', ['ok', 'auto'], true)) return null;
+    return t('%s kann keiner Lizenz zugeordnet werden, bitte wenden Sie sich an die Organisationsleitung.', trim($f['firstname'] . ' ' . $f['lastname']));
 }
 // Für das automatische Ausfüllen in der Anmeldemaske (nur Name und Verein)
 function athlete_lookup(string $lic): ?array {
