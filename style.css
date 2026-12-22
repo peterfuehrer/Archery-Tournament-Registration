@@ -1,4 +1,4 @@
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.12.17-3 + modern look */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.12.21-3 + modern look */
 /* Fira Sans (SIL Open Font License 1.1, lokal ausgeliefert – keine externen Dienste) / Fira Sans (SIL OFL 1.1, self-hosted – no external services) */
 @font-face{font-family:"Fira Sans";font-style:normal;font-weight:400;font-display:swap;src:url("assets/fira-sans-latin-400-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:"Fira Sans";font-style:normal;font-weight:500;font-display:swap;src:url("assets/fira-sans-latin-500-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
@@ -427,3 +427,94 @@ label{font-weight:500;letter-spacing:0}
 .evhead dd a.mail{display:inline-block;font-size:.88rem;white-space:nowrap;overflow-wrap:normal}
 .evhead dl{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
 @media(max-width:480px){.evhead dd a.mail{white-space:normal;overflow-wrap:anywhere}}
+
+/* Layout wie ianseo.net: blau, aktive Menüpunkte rot / layout like ianseo.net: blue, active menu items red */
+:root{--blue:#006c98;--blue-d:#005577;--red:#c62d30;
+  --midnight:var(--blue);--navy:var(--blue);--deep:var(--blue);--electric:var(--blue);--petrol:var(--blue);--petrol-d:var(--blue-d);--petrol-l:#e6f6fe;--turq:#fff;
+  --bg:#e6f6fe;--cloud:#f4f9fc;--line:#d5dee3;--grad:var(--blue);--ring:0 0 0 3px rgba(0,108,152,.3)}
+main{max-width:1600px}
+.top,.foot{background:var(--blue);color:#fff}
+.topnav{background:none;padding:0}
+.top .topnav a,.top .topnav a.navl{color:#fff;border:0;border-radius:4px;padding:.5rem .8rem;font-weight:500}
+.top .topnav a:hover,.top .topnav a.on{background:var(--red);color:#fff}
+.lang a:hover,.lang a.on{border:0;background:rgba(255,255,255,.22)}
+.foot .custom{font-size:.82rem;margin:0}
+/* Tabellen: blauer Kopf, graue Zeilen / tables: blue header, grey rows */
+table{background:#fff}
+thead th{background:var(--blue);color:#fff;text-transform:none;letter-spacing:0;font-size:.95rem;font-weight:500}
+thead th a{color:#fff}
+tbody tr:nth-child(even){background:#e4e4e4}
+tbody tr:hover{background:#d6ebf5}
+details.sect>summary{background:var(--blue);color:#fff;font-weight:500}
+details.sect>summary:hover{background:var(--blue-d)}
+details.sect>summary::after{border-color:#fff}
+.evhead{background:#fff}
+
+/* Turnierliste als Tabelle / tournament list as a table */
+.tlist{background:#fff}
+.tl-title,.tl-group{background:var(--blue);color:#fff;margin:0;text-align:center;font-weight:400;font-size:1.15rem;padding:.55rem}
+.tl-title::after{display:none}
+.tl-row{display:grid;grid-template-columns:4rem minmax(0,3fr) minmax(0,2.2fr) minmax(0,2.2fr) 12rem;gap:1rem;align-items:center;padding:.5rem 1rem}
+.tl-head{background:var(--blue);color:#fff;font-size:1.05rem}
+a.tl-row{color:var(--ink);text-decoration:none}
+a.tl-row:nth-of-type(even){background:#e0e0e0}
+a.tl-row:hover{background:#d6ebf5;color:var(--ink)}
+.tl-name,.tl-where{display:flex;align-items:center;gap:.6rem}
+.tl-where .flag{flex:none;width:30px;height:auto}
+.tl-logo{display:block;width:56px;height:44px;object-fit:contain}
+@media(max-width:800px){.tl-head,.tl-img:empty{display:none}.tl-row{grid-template-columns:1fr;gap:.2rem;padding:.7rem .9rem}a.tl-row{border-bottom:1px solid var(--line)}}
+
+/* ===== ianseo-Stil für Anmeldung und Backend / ianseo style for registration and back office ===== */
+:root{--r:0px;--r-s:2px;--sh-1:none;--sh-2:none}
+.box,.sec,.ses,.evhead,details.sect,.sect-body>.box,.scroll,fieldset,.msg,.licbox{border-radius:0;box-shadow:none;border-color:#b8c7cf}
+.box,.sec,.ses{padding:.7rem .9rem;margin:.6rem 0}
+/* Überschriften als blaue Balken / headings as blue bars */
+main>h2,main>h3,main>h4,main form>h3,.evhead h2,.sec>h3,.ses>h3,.box>h4,details.regbox>summary{background:var(--blue);color:#fff;text-align:center;justify-content:center;font-weight:400;font-size:1.15rem;line-height:1.35;letter-spacing:0;padding:.45rem .8rem;border:0}
+main>h2,main>h3,main>h4,main form>h3{margin:.9rem 0 0}
+main>h2::after,main>h3::after{display:none}
+main>h3+.box,main>h4+.box,main form>h3+.box,main>h3+form.box{margin-top:0}
+.sec>h3,.ses>h3,.box>h4{margin:-.7rem -.9rem .7rem}
+.ses>h3 .tag{background:#fff;color:var(--blue-d)}
+.num{width:1.5rem;height:1.5rem;background:#fff;color:var(--blue);box-shadow:none;font-size:.85rem}
+/* Turnierkopf / tournament header */
+.evhead{padding:0;gap:0;background:#fff}
+.evhead h2{margin:0}
+.evhead dl,.evlinks{padding:.7rem .9rem;margin:0}
+.evlogo{margin:.7rem .9rem}
+/* Aufklappbare Anmeldung bleibt / collapsible registration stays */
+details.box.regbox{padding:0;border:1px solid var(--blue)}
+details.regbox>summary{margin:0}
+details.regbox>form{padding:0 .7rem .7rem;margin-top:.7rem}
+.reg{gap:0}
+details.sect{margin:.5rem 0}
+details.sect>summary{text-align:center;font-weight:400;padding:.55rem .9rem}
+/* Kompakte Tabellen mit Linien / compact ruled tables */
+th,td{padding:.35rem .6rem;border:1px solid #c9d3d9}
+tr:last-child td{border-bottom:1px solid #c9d3d9}
+/* Flache Felder und Buttons / flat fields and buttons */
+input,select,textarea{border-radius:2px;min-height:2.4rem;padding:.4rem .6rem}
+button,.btn,.submit{background:var(--blue);border-radius:2px;box-shadow:none;font-weight:500}
+button:hover,.btn:hover,.submit:hover{background:var(--red);filter:none;box-shadow:none}
+button.dng,.dng{background:var(--err)}
+button.ghost,.btn.ghost,a.btn.ghost{background:#fff;color:var(--blue);border:1px solid var(--blue);border-radius:2px;box-shadow:none}
+button.ghost:hover,.btn.ghost:hover,a.btn.ghost:hover{background:var(--blue);color:#fff}
+button.sm,a.btn.sm,.tag{border-radius:2px}
+
+/* Schrift wie ianseo.net (angenommen: Bootstrap-Standard) – nur --font ändern / typeface, change --font only */
+:root{--font:"Helvetica Neue",Helvetica,Arial,sans-serif}
+body{font-size:15px;line-height:1.43}
+h2,h3,h4,thead th,details.sect>summary,details.regbox>summary{font-weight:400}
+
+/* Schrift wie ianseo.net: Roboto, lokal ausgeliefert / typeface as on ianseo.net, self-hosted */
+@font-face{font-family:"Roboto";font-style:normal;font-weight:300;font-display:swap;src:url("assets/roboto-latin-300-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Roboto";font-style:normal;font-weight:400;font-display:swap;src:url("assets/roboto-latin-400-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Roboto";font-style:normal;font-weight:500;font-display:swap;src:url("assets/roboto-latin-500-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Roboto";font-style:normal;font-weight:700;font-display:swap;src:url("assets/roboto-latin-700-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Roboto";font-style:normal;font-weight:300;font-display:swap;src:url("assets/roboto-latin-ext-300-normal.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Roboto";font-style:normal;font-weight:400;font-display:swap;src:url("assets/roboto-latin-ext-400-normal.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Roboto";font-style:normal;font-weight:500;font-display:swap;src:url("assets/roboto-latin-ext-500-normal.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Roboto";font-style:normal;font-weight:700;font-display:swap;src:url("assets/roboto-latin-ext-700-normal.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+:root{--font:'Roboto',sans-serif;--ink:#333;--bg:#e6f7ff}
+body{padding:0;margin:0;background:#e6f7ff;font-family:var(--font);font-size:15px;font-weight:300;color:#333}
+input,select,textarea,label,.chk{font-weight:300}
+h2,h3,h4,thead th,details.sect>summary,details.regbox>summary{font-weight:300}

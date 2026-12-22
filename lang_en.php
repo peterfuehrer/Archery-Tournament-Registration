@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.12.17-3 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.12.21-3 */
 // Englische Übersetzungen (Schlüssel = deutscher Originaltext). Fehlt ein Eintrag, wird der deutsche Text angezeigt.
 return [
     'Bitte einen Verein wählen (oder „Anderer Verein“).' => 'Please choose a club (or "Other club").',
@@ -112,6 +112,12 @@ return [
     'Zur Anmeldung' => 'Back to registration',
     'Das Impressum wurde noch nicht hinterlegt.' => 'The legal notice has not been provided yet.',
     'Die Datenschutzerklärung wurde noch nicht hinterlegt.' => 'The privacy notice has not been provided yet.',
+    'Custom Tool: Diese Anmeldeplattform ist ein eigenständiges Projekt und hat nichts mit dem ianseo-Team zu tun.' => 'Custom tool: this registration platform is an independent project and has nothing to do with the ianseo team.',
+    'Turnierliste' => 'Tournament list',
+    'Heutige Bewerbe' => 'Today\'s competitions',
+    'Weitere Bewerbe' => 'Other competitions',
+    'Bewerb' => 'Competition',
+    'Code' => 'Code',
     'Zum Inhalt springen' => 'Skip to content',
     'Cookie-Einstellungen' => 'Cookie settings',
     'Quellcode (GitHub)' => 'Source code (GitHub)',
@@ -213,4 +219,7 @@ return [
     'Daten aus der Lizenzliste übernommen – bitte prüfen.' => 'Details taken from the licence list – please check.',
     'Vereinsname (bei „Anderer Verein“)' => 'Club name (for "Other club")',
     '%s kann keiner Lizenz zugeordnet werden, bitte wenden Sie sich an die Organisationsleitung.' => '%s cannot be matched to a licence, please contact the organiser.',
+    'Der Nachweis wird anhand der Lizenznummer automatisch geprüft.' => 'Your qualification is checked automatically using your licence number.',
+    'Nachweis erfüllt – unten ist keine Eingabe nötig.' => 'Qualification confirmed – no entry needed below.',
+    'Kein automatischer Nachweis möglich – bitte unten eine Option ausfüllen.' => 'Automatic check not possible – please fill in one option below.',
 ];

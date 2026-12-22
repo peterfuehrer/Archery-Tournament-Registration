@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.12.17-3 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.12.21-3 */
 require __DIR__ . '/lib.php';
 page_head(t('Datenschutzerklärung'), '<a class="navl" href="index.php">' . e(t('Zur Anmeldung')) . '</a>');
 // Es gibt keinen Standardtext: angezeigt wird der im Backend hinterlegte Text (Einstellungen → Impressum und Datenschutz), darunter nur die Cookie-Tabelle.

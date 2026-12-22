@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.12.17-3 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.12.21-4 */
 require __DIR__ . '/lib.php';
 $events = sort_events_by_date(q("SELECT * FROM reg_events WHERE published=1 ORDER BY id DESC")->fetchAll());
 $ev = null; $eid = (int)($_GET['e'] ?? 0);
@@ -42,6 +42,7 @@ if ($ev) {
             $pf['club_code'] = '';
             $pf['country'] = '';
             $pf['lic_check'] = '';
+            $pf['wheelchair'] = !empty($_POST["s{$i}_wheelchair"]) ? 1 : 0;   // Rollstuhlfahrer:in – 2 Startplätze
             $pf['email'] = $team['email'];
             $pre = t('Schütze/Schützin') . ' ' . $i . ': ';
             if ($clubs) {
@@ -110,9 +111,9 @@ if ($ev) {
                 foreach ($team['p'] as $i => $pf) {
                     $dob = $pf['dob'] !== '' ? $pf['dob'] : null;
                     // Mannschaftsschützen brauchen bei ÖM/ÖSTM keinen Nachweis / team archers need no evidence at Austrian championships
-                    $sql = "INSERT INTO reg_entries (event_id,session_id,firstname,lastname,sex,dob,club,license,email,division,class,qtype,q1,q2,q3,qy,qe,club_code,lic_check,country,lang,consent_at,consent_media,team_id,qual_ok,qual_ok_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+                    $sql = "INSERT INTO reg_entries (event_id,session_id,firstname,lastname,sex,dob,club,license,email,division,class,qtype,q1,q2,q3,qy,qe,club_code,lic_check,country,lang,consent_at,consent_media,wheelchair,team_id,qual_ok,qual_ok_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
                     q($sql, [$ev['id'], $ses['id'], $pf['firstname'], $pf['lastname'], $pf['sex'], $dob, $pf['club'], $pf['license'], $pf['email'], $pf['division'], $pf['class'],
-                        null, '', '', '', '', '', $pf['club_code'], $pf['lic_check'], '', lang(), date('Y-m-d H:i:s'), $media, $teamId, 0, '']);
+                        null, '', '', '', '', '', $pf['club_code'], $pf['lic_check'], '', lang(), date('Y-m-d H:i:s'), $media, $pf['wheelchair'], $teamId, 0, '']);
                     $newId = (int)$pdo->lastInsertId();
                     $refs[$i] = ref_code((int)$ev['id'], $newId);
                     $purposes[$i] = purpose_text($ev, $pf, $refs[$i]);
@@ -152,6 +153,7 @@ if ($ev) {
         $foreign = !empty($ev['allow_foreign']) && !empty($_POST['foreign']);                                     // Ausländer: keine österreichische Lizenzprüfung
         $f['country'] = $foreign ? strtoupper(trim((string)($_POST['country'] ?? ''))) : '';
         $f['club_sel'] = trim((string)($_POST['club_code'] ?? '')); $f['club_code'] = '';
+        $f['wheelchair'] = !empty($_POST['wheelchair']) ? 1 : 0;                      // Rollstuhlfahrer:in – 2 Startplätze
         if ($clubs && !$foreign) {
             if ($f['club_sel'] === '') $err[] = t('Bitte einen Verein wählen (oder „Anderer Verein“).');
             elseif ($f['club_sel'] !== 'other') {
@@ -200,9 +202,9 @@ if ($ev) {
         if (!$err && $ses) {
             if ($foreign && $f['club'] === '') { $f['club'] = ioc_name($f['country'], 'de'); $f['club_code'] = $f['country']; }
             if ($nolic) { $f['license'] = next_nolic((int)$ev['id']); $f['lic_check'] = 'frei'; }
-            q("INSERT INTO reg_entries (event_id,session_id,firstname,lastname,sex,dob,club,license,email,division,class,qtype,q1,q2,q3,qy,qe,club_code,lic_check,country,lang,consent_at,consent_media) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            q("INSERT INTO reg_entries (event_id,session_id,firstname,lastname,sex,dob,club,license,email,division,class,qtype,q1,q2,q3,qy,qe,club_code,lic_check,country,lang,consent_at,consent_media,wheelchair) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               [$ev['id'], $ses['id'], $f['firstname'], $f['lastname'], $f['sex'], $dob, $f['club'], $f['license'], $f['email'], $f['division'], $f['class'],
-               $oem ? $f['qtype'] : null, $f['q1'], $f['q2'], $f['q3'], $f['qy'], $f['qe'], $f['club_code'], $f['lic_check'], $f['country'], lang(), date('Y-m-d H:i:s'), $media]);
+               $oem ? $f['qtype'] : null, $f['q1'], $f['q2'], $f['q3'], $f['qy'], $f['qe'], $f['club_code'], $f['lic_check'], $f['country'], lang(), date('Y-m-d H:i:s'), $media, $f['wheelchair']]);
             $newId = (int)db()->lastInsertId();
             $done = ref_code((int)$ev['id'], $newId);
             log_event('anmeldung', (int)$ev['id'], $newId, $f['lastname'] . ' ' . $f['firstname'] . ', ' . ($ses['name'] ?: 'Durchgang ' . $ses['no']) . ', ' . $f['division'] . '/' . $f['class'] . ($f['club'] !== '' ? ', ' . $f['club'] : ''), 'Teilnehmer/in');
@@ -225,7 +227,7 @@ function team_form(array $c): void {
     $t = $c['team'] ?? ['name' => '', 'sid' => 0, 'email' => '', 'p' => []];
     $docLink = $c['docLink'];
     ?>
-    <details class="box regbox" open><summary><?= e(t('Mannschaft anmelden')) ?></summary>
+    <details class="box regbox" <?= !empty($c['open']) ? 'open' : '' ?>><summary><?= e(t('Mannschaft anmelden')) ?></summary>
     <form method="post" class="reg"><?= tf() ?>
       <input type="hidden" name="mode" value="team">
       <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
@@ -237,7 +239,7 @@ function team_form(array $c): void {
             <?php foreach ($c['sessions'] as $s) {
                 [$st, , $cap] = lists((int)$s['id']);
                 $open = session_is_open($ev, $s);
-                $label = ($s['name'] ?: t('Durchgang') . ' ' . $s['no']) . ' (' . count($st) . ($cap ? '/' . $cap : '') . ' ' . t('Starter') . ')' . ($open ? '' : ' – ' . t('Anmeldung geschlossen'));
+                $label = ($s['name'] ?: t('Durchgang') . ' ' . $s['no']) . ' (' . ($cap ? places_used($st) . '/' . $cap . ' ' . t('Plätze') : count($st) . ' ' . t('Starter')) . ')' . ($open ? '' : ' – ' . t('Anmeldung geschlossen'));
                 echo '<option value="' . $s['id'] . '" data-div="' . e($s['divisions']) . '"' . ($open ? '' : ' disabled') . ((int)$t['sid'] === (int)$s['id'] ? ' selected' : '') . '>' . e($label) . '</option>';
             } ?>
           </select></label>
@@ -270,6 +272,7 @@ function team_form(array $c): void {
             <?php foreach ($opts['div'] as $id => $d) echo '<option value="' . e($id) . '"' . (($p['division'] ?? '') === (string)$id ? ' selected' : '') . '>' . e($id . ' – ' . $d) . '</option>'; ?></select></label>
           <label><?= e(t('Altersklasse')) ?><select name="s<?= $i ?>_class" required><option value="">–</option>
             <?php foreach ($opts['cls'] as $id => $d) echo '<option value="' . e($id) . '" data-sex="' . (int)($opts['clsex'][$id] ?? -1) . '"' . (($p['class'] ?? '') === (string)$id ? ' selected' : '') . '>' . e($id . ' – ' . $d) . '</option>'; ?></select></label>
+          <label class="wide chk"><input type="checkbox" name="s<?= $i ?>_wheelchair" value="1" <?= !empty($p['wheelchair']) ? 'checked' : '' ?>> <?= e(t('Rollstuhlfahrer:in (es werden 2 Startplätze reserviert)')) ?></label>
         </div></section>
       <?php } ?>
 
@@ -290,17 +293,17 @@ function team_form(array $c): void {
           if(d.selectedOptions[0]&&d.selectedOptions[0].disabled)d.value='';});}
       s.addEventListener('change',divs);divs();
       for(var n=1;n<=3;n++)(function(n){
-        var xs=document.querySelector('select[name=s'+n+'_sex]'),xc=document.querySelector('select[name=s'+n+'_class]'),cs=document.querySelector('select[name=s'+n+'_club_code]'),co=document.getElementById('co'+n);
-        function g(){var v=xs.value;for(var i=0;i<xc.options.length;i++){var o=xc.options[i],x=o.dataset.sex,ok=v===''||!x||x==='-1'||x===v;o.hidden=!ok;o.disabled=!ok;}
+        var xs=document.querySelector('select[name=s'+n+'_sex]'),xc=document.querySelector('select[name=s'+n+'_class]'),cs=document.querySelector('select[name=s'+n+'_club_code]'),co=document.getElementById('co'+n),al=[];
+        function g(){var v=xs.value;for(var i=0;i<xc.options.length;i++){var o=xc.options[i],x=o.dataset.sex,ok=(v===''||!x||x==='-1'||x===v)&&(!al.length||!o.value||al.indexOf(o.value.toUpperCase())>-1);o.hidden=!ok;o.disabled=!ok;}
           if(xc.selectedOptions[0]&&xc.selectedOptions[0].disabled)xc.value='';}
         function c(){if(cs&&co)co.style.display=cs.value==='other'?'':'none';}
         xs.addEventListener('change',g);g();if(cs){cs.addEventListener('change',c);c();}
         <?php if (!empty($c['autofill'])) { ?>
         var li=document.querySelector('input[name=s'+n+'_license]'),h=document.getElementById('lichint'+n);
-        li.addEventListener('change',function(){var v=li.value.trim();if(!v)return;
+        li.addEventListener('change',function(){var v=li.value.trim();al=[];g();if(!v)return;
           fetch('lookup.php?lic='+encodeURIComponent(v)+'&lang=<?= lang() ?>',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(r){
             h.textContent=r.msg||'';h.className='hint'+(r.ok?' ok':'');if(!r.ok)return;
-            document.querySelector('input[name=s'+n+'_firstname]').value=r.first;document.querySelector('input[name=s'+n+'_lastname]').value=r.last;
+            al=r.classes||[];g();document.querySelector('input[name=s'+n+'_firstname]').value=r.first;document.querySelector('input[name=s'+n+'_lastname]').value=r.last;
             if(r.sex===0||r.sex===1){xs.value=String(r.sex);xs.dispatchEvent(new Event('change'));}
             if(cs){if(r.club_code&&cs.querySelector('option[value="'+r.club_code+'"]'))cs.value=r.club_code;else if(r.club){cs.value='other';document.querySelector('input[name=s'+n+'_club]').value=r.club;}c();}
           }).catch(function(){});});
@@ -314,11 +317,8 @@ function team_form(array $c): void {
 page_head(t('Anmeldung'), $ev && count($events) > 1 ? '<a class="navl" href="index.php">' . e(t('Alle Turniere')) . '</a>' : '');
 
 if (!$ev) {
-    echo '<h2>' . e(t('Turniere')) . '</h2>';
-    if (!$events) echo '<p>' . e(t('Derzeit sind keine Turniere veröffentlicht.')) . '</p>';
-    echo '<div class="evlist">';
-    foreach ($events as $x) event_card($x);
-    echo '</div>';
+    if (!$events) echo '<h2>' . e(t('Turniere')) . '</h2><p>' . e(t('Derzeit sind keine Turniere veröffentlicht.')) . '</p>';
+    else event_table($events);
     page_foot(); exit;
 }
 event_head($ev);
@@ -348,7 +348,7 @@ elseif (!array_filter($sessions, fn($s) => session_is_open($ev, $s))) echo '<p c
 else {
     foreach ($err as $m) echo '<p class="msg err">' . e($m) . '</p>';
     if ($teamMode) {
-        team_form(['ev' => $ev, 'sessions' => $sessions, 'opts' => $opts, 'clubs' => $clubs, 'team' => $team, 'mediaReq' => $mediaReq, 'docLink' => doc_link($ev), 'autofill' => $autofill]);
+        team_form(['open' => (bool)$err, 'ev' => $ev, 'sessions' => $sessions, 'opts' => $opts, 'clubs' => $clubs, 'team' => $team, 'mediaReq' => $mediaReq, 'docLink' => doc_link($ev), 'autofill' => $autofill]);
     } else {
     $v = fn($k) => e($f[$k] ?? '');
     $selCls = implode('', array_map(fn($id, $d) => '<option value="' . e($id) . '" data-sex="' . (int)($opts['clsex'][$id] ?? -1) . '"' . (($f['class'] ?? '') === (string)$id ? ' selected' : '') . '>' . e($id . ' – ' . $d) . '</option>', array_keys($opts['cls']), $opts['cls']));
@@ -356,7 +356,7 @@ else {
     $cs = $f['club_sel'] ?? '';
     $docLink = doc_link($ev);
     ?>
-    <details class="box regbox" <?= $err || !$done ? 'open' : '' ?>><summary><?= e(t('Jetzt anmelden')) ?></summary>
+    <details class="box regbox" <?= $err ? 'open' : '' ?>><summary><?= e(t('Jetzt anmelden')) ?></summary>
     <form method="post" class="reg"><?= tf() ?>
       <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
 
@@ -401,7 +401,7 @@ else {
           <label class="wide"><?= e(t('Durchgang')) ?><select name="sid" required><option value="">–</option>
             <?php foreach ($sessions as $s) { [$st, , $cap] = lists((int)$s['id']);
                 echo '<option value="' . $s['id'] . '" data-div="' . e($s['divisions']) . '"' . (session_is_open($ev, $s) ? '' : ' disabled') . (($f['sid'] ?? 0) == $s['id'] ? ' selected' : '') . '>'
-                   . e(($s['name'] ?: t('Durchgang') . ' ' . $s['no']) . ' (' . count($st) . ($cap ? '/' . $cap : '') . ' ' . t('Starter') . ')' . (session_is_open($ev, $s) ? '' : ' – ' . t('Anmeldung geschlossen'))) . '</option>'; } ?>
+                   . e(($s['name'] ?: t('Durchgang') . ' ' . $s['no']) . ' (' . ($cap ? places_used($st) . '/' . $cap . ' ' . t('Plätze') : count($st) . ' ' . t('Starter')) . ')' . (session_is_open($ev, $s) ? '' : ' – ' . t('Anmeldung geschlossen'))) . '</option>'; } ?>
           </select></label>
           <label><?= e(t('Bogenklasse')) ?><select name="division" required><option value="">–</option><?= $sel($opts['div'], 'division') ?></select></label>
           <label><?= e(t('Altersklasse')) ?><select name="class" required><option value="">–</option><?= $selCls ?></select></label>
@@ -413,6 +413,7 @@ else {
             <div class="grid"><input name="qy" maxlength="4" inputmode="numeric" placeholder="<?= e(t('Jahr (z. B. 2025)')) ?>" value="<?= $v('qy') ?>"><input name="qe" maxlength="150" placeholder="<?= e(t('Turnier')) ?>" value="<?= $v('qe') ?>"></div>
           </fieldset>
           <?php } ?>
+          <label class="wide chk"><input type="checkbox" name="wheelchair" value="1" <?= !empty($f['wheelchair']) ? 'checked' : '' ?>> <?= e(t('Rollstuhlfahrer:in (es werden 2 Startplätze reserviert)')) ?></label>
         </div></section>
 
       <section class="sec"><h3><span class="num">5</span><?= e(t('Zustimmung')) ?></h3>
@@ -429,22 +430,22 @@ else {
       function a(){var F=!!(fo&&fo.checked);if(cb){cb.style.display=F?'':'none';cn.required=F;if(!F)cn.value='';}
         if(cs){cs.disabled=F;cs.required=!F;if(co)co.style.display=(F||cs.value==='other')?'':'none';}
         if(nl){li.required=!nl.checked&&!F;li.disabled=nl.checked;if(nl.checked)li.value='';}}
-      if(fo)fo.addEventListener('change',a);if(cs)cs.addEventListener('change',a);if(nl)nl.addEventListener('change',a);a();
+      if(fo)fo.addEventListener('change',function(){al=[];g2();});if(nl)nl.addEventListener('change',function(){al=[];g2();});if(fo)fo.addEventListener('change',a);if(cs)cs.addEventListener('change',a);if(nl)nl.addEventListener('change',a);a();
       var s=document.querySelector('select[name=sid]'),d=document.querySelector('select[name=division]');
       function f(){var o=s.options[s.selectedIndex],x=o&&o.dataset.div?o.dataset.div.split(','):null;
         for(var i=0;i<d.options.length;i++){var v=d.options[i].value,ok=!x||!v||x.indexOf(v)>-1;d.options[i].hidden=!ok;d.options[i].disabled=!ok;}
         if(d.selectedOptions[0]&&d.selectedOptions[0].disabled)d.value='';}
       s.addEventListener('change',f);f();
-      var xs=document.querySelector('select[name=sex]'),xc=document.querySelector('select[name=class]');
-      function g2(){var v=xs.value;for(var i=0;i<xc.options.length;i++){var o=xc.options[i],x=o.dataset.sex,ok=v===''||!x||x==='-1'||x===v;o.hidden=!ok;o.disabled=!ok;}
+      var xs=document.querySelector('select[name=sex]'),xc=document.querySelector('select[name=class]'),al=[];
+      function g2(){var v=xs.value;for(var i=0;i<xc.options.length;i++){var o=xc.options[i],x=o.dataset.sex,ok=(v===''||!x||x==='-1'||x===v)&&(!al.length||!o.value||al.indexOf(o.value.toUpperCase())>-1);o.hidden=!ok;o.disabled=!ok;}
         if(xc.selectedOptions[0]&&xc.selectedOptions[0].disabled)xc.value='';}
       if(xs&&xc){xs.addEventListener('change',g2);g2();}
       <?php if ($autofill) { ?>
       var h=q('lichint');
-      li.addEventListener('change',function(){var v=li.value.trim();if(!v||(fo&&fo.checked)||li.disabled)return;
+      li.addEventListener('change',function(){var v=li.value.trim();al=[];g2();if(!v||(fo&&fo.checked)||li.disabled)return;
         fetch('lookup.php?lic='+encodeURIComponent(v)+'&lang=<?= lang() ?>',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(r){
           h.textContent=r.msg||'';h.className='hint'+(r.ok?' ok':'');if(!r.ok)return;
-          q('fn').value=r.first;q('ln').value=r.last;if(r.sex===0||r.sex===1){var sx=document.querySelector('select[name=sex]');if(sx){sx.value=String(r.sex);sx.dispatchEvent(new Event('change'));}}
+          al=r.classes||[];g2();q('fn').value=r.first;q('ln').value=r.last;if(r.sex===0||r.sex===1){var sx=document.querySelector('select[name=sex]');if(sx){sx.value=String(r.sex);sx.dispatchEvent(new Event('change'));}}
           if(cs){if(r.club_code&&cs.querySelector('option[value="'+r.club_code+'"]'))cs.value=r.club_code;else if(r.club){cs.value='other';q('clubname').value=r.club;}a();}
         }).catch(function(){});});
       <?php } ?>
@@ -456,7 +457,7 @@ else {
 
 foreach ($sessions as $s) {
     [$st, $wl, $cap] = lists((int)$s['id']);
-    echo '<section class="ses"><h3>' . e($s['name'] ?: t('Durchgang') . ' ' . $s['no']) . ' <span class="tag">' . count($st) . ($cap ? ' ' . t('von') . ' ' . $cap : '') . ' ' . e(t('Starter')) . '</span>' . ($isOpen && !session_is_open($ev, $s) ? ' <span class="tag open">' . e(t('Anmeldung geschlossen')) . '</span>' : '') . '</h3>'
+    echo '<section class="ses"><h3>' . e($s['name'] ?: t('Durchgang') . ' ' . $s['no']) . ' <span class="tag">' . ($cap ? places_used($st) . '/' . $cap . ' ' . e(t('Plätze')) : count($st) . ' ' . e(t('Starter'))) . '</span>' . ($isOpen && !session_is_open($ev, $s) ? ' <span class="tag open">' . e(t('Anmeldung geschlossen')) . '</span>' : '') . '</h3>'
        . '<div class="two">';
     foreach ([[t('Starterliste'), $st, false], [t('Warteliste'), $wl, true]] as [$title, $rows, $isW]) {
         echo '<div><h4>' . e($title) . ' (' . count($rows) . ')</h4>';
