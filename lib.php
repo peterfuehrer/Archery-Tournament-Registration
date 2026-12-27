@@ -1,6 +1,6 @@
 <?php
 /*
- * Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – Version 2026.12.17-3
+ * Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – RevStand 20261225-v9.5
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU Affero General Public License as published by the Free Software Foundation, either version 3
@@ -10,7 +10,9 @@
  */
 declare(strict_types=1);
 // Copyright (C) 2026 Peter Führer – nur als Vermerk im Quelltext, wird nicht auf den Seiten angezeigt.
-const APP_VERSION = '2026.12.17-3';
+const APP_VERSION = '20261225-v9.5';
+require_once __DIR__ . '/qual.php';   // ÖM/ÖSTM-Nachweis
+require_once __DIR__ . '/backup.php'; // Sicherung, Wiederherstellung, eigene Datenbank
 // Konfiguration (enthält die Datenbank-Zugangsdaten): bevorzugt außerhalb des Web-Ordners, sonst config.php im Plattform-Ordner
 function config_file(): ?string {
     foreach ([(string)getenv('ANMELDUNG_CONFIG'), dirname(__DIR__) . '/anmeldung-config-' . substr(md5(__DIR__), 0, 8) . '.php', __DIR__ . '/config.php'] as $p)
@@ -68,17 +70,19 @@ function t(string $de, ...$args): string { return tl(lang(), $de, ...$args); }
 function lang_url(string $l): string { $q = $_GET; $q['lang'] = $l; return strtok((string)$_SERVER['REQUEST_URI'], '?') . '?' . http_build_query($q); }
 
 // ---- Basis --------------------------------------------------------------
-function db(): PDO {
-    static $pdo = null; global $CFG;
-    if (!$pdo) {
-        $d = $CFG['db'];
-        $pdo = new PDO("mysql:host={$d['host']};" . (!empty($d['port']) ? "port={$d['port']};" : '') . "dbname={$d['name']};charset=utf8mb4", $d['user'], $d['pass'],
-            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-        $pdo->exec("SET SESSION sql_mode=''");   // wie ianseo: sonst scheitern Inserts an NOT-NULL-Spalten ohne Default
-    }
+// Zwei Verbindungen: idb() = ianseo-Datenbank ($CFG['db']), db() = Datenbank der Plattform (reg_...).
+// Ohne $CFG['db_app'] in der Konfiguration sind beide dieselbe Datenbank.
+function db_connect(array $d): PDO {
+    $pdo = new PDO("mysql:host={$d['host']};" . (!empty($d['port']) ? "port={$d['port']};" : '') . "dbname={$d['name']};charset=utf8mb4", $d['user'], $d['pass'],
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+    $pdo->exec("SET SESSION sql_mode=''");   // wie ianseo: sonst scheitern Inserts an NOT-NULL-Spalten ohne Default
     return $pdo;
 }
+function app_db_separate(): bool { global $CFG; return !empty($CFG['db_app']['name']); }
+function idb(): PDO { static $pdo = null; global $CFG; return $pdo ??= db_connect($CFG['db']); }
+function db(): PDO { static $pdo = null; global $CFG; return $pdo ??= app_db_separate() ? db_connect($CFG['db_app']) : idb(); }
 function q(string $sql, array $p = []): PDOStatement { $s = db()->prepare($sql); $s->execute($p); return $s; }
+function iq(string $sql, array $p = []): PDOStatement { $s = idb()->prepare($sql); $s->execute($p); return $s; }
 function e($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 function csrf(): string {
     if (COOKIES_OK) return $_SESSION['t'] ??= bin2hex(random_bytes(16));
@@ -102,9 +106,9 @@ function fmt_date($d): string {
 }
 
 // ---- Schema (Updates laufen automatisch) -----------------------------------
-function schema_marker(): string { global $CFG; return sys_get_temp_dir() . '/atr_schema20_' . substr(md5(__DIR__ . json_encode($CFG['db'] ?? [])), 0, 16); }
+function schema_marker(): string { global $CFG; return sys_get_temp_dir() . '/atr_schema27_' . substr(md5(__DIR__ . json_encode([$CFG['db'] ?? [], $CFG['db_app'] ?? []])), 0, 16); }
 function ensure_schema(): void {
-    if (($_SESSION['schema_v'] ?? 0) === 20 || (!COOKIES_OK && is_file(schema_marker()))) return;
+    if (($_SESSION['schema_v'] ?? '') === schema_marker() || (!COOKIES_OK && is_file(schema_marker()))) return;
     try {
         $db = db();
         $db->exec("CREATE TABLE IF NOT EXISTS reg_settings (k VARCHAR(40) PRIMARY KEY, v TEXT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
@@ -119,7 +123,11 @@ function ensure_schema(): void {
         $db->exec("CREATE TABLE IF NOT EXISTS reg_event_scorers (event_id INT NOT NULL, user_id INT NOT NULL, PRIMARY KEY (event_id,user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $db->exec("CREATE TABLE IF NOT EXISTS reg_teams (id INT AUTO_INCREMENT PRIMARY KEY, event_id INT NOT NULL, session_id INT NOT NULL, name VARCHAR(80) NOT NULL, seq INT NULL, created DATETIME NOT NULL, KEY (event_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $db->exec("CREATE TABLE IF NOT EXISTS reg_event_orga (event_id INT NOT NULL, user_id INT NOT NULL, PRIMARY KEY (event_id,user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $db->exec("CREATE TABLE IF NOT EXISTS reg_results (license VARCHAR(25) NOT NULL, tname VARCHAR(150) NOT NULL, tdate DATE NOT NULL, comptype VARCHAR(10) NOT NULL DEFAULT '', PRIMARY KEY (license,tdate,tname,comptype)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         $add = [
+            ['reg_results', 'tourtype', "VARCHAR(20) NOT NULL DEFAULT ''"],
+            ['reg_results', 'division', "VARCHAR(10) NOT NULL DEFAULT ''"],
+            ['reg_events', 'qual_disc', "VARCHAR(10) NOT NULL DEFAULT ''"],
             ['reg_users', 'role', "VARCHAR(12) NOT NULL DEFAULT 'admin'"],
             ['reg_users', 'fullname', "VARCHAR(100) NOT NULL DEFAULT ''"],
             ['reg_users', 'email', "VARCHAR(150) NOT NULL DEFAULT ''"],
@@ -131,6 +139,7 @@ function ensure_schema(): void {
             ['reg_events', 'logo', "VARCHAR(120) NOT NULL DEFAULT ''"],
             ['reg_events', 'docs', "TEXT NULL"],
             ['reg_athletes', 'sex', "TINYINT NULL"],
+            ['reg_athletes', 'classes', "VARCHAR(100) NOT NULL DEFAULT ''"],   // erlaubte Altersklassen / allowed age classes
             ['reg_sessions', 'closed', "TINYINT NOT NULL DEFAULT 0"],
             ['reg_sessions', 'deadline', "DATE NULL"],
             ['reg_entries', 'consent_at', "DATETIME NULL"],
@@ -160,6 +169,10 @@ function ensure_schema(): void {
             ['reg_entries', 'qual_ok', "TINYINT NOT NULL DEFAULT 0"],
             ['reg_entries', 'qual_ok_at', "DATETIME NULL"],
             ['reg_entries', 'qual_ok_by', "VARCHAR(80) NOT NULL DEFAULT ''"],
+            ['reg_entries', 'note', "VARCHAR(500) NOT NULL DEFAULT ''"],
+            ['reg_events', 'extra_fields', "TEXT NULL"],
+            ['reg_entries', 'extra', "TEXT NULL"],
+            ['reg_entries', 'wheelchair', "TINYINT NOT NULL DEFAULT 0"],   // Rollstuhlfahrer:in – Häkchen in ianseo (EnWChair) und 2 Startplätze
         ];
         $hadQ = (bool)$db->query("SHOW COLUMNS FROM `reg_entries` LIKE 'qual_ok'")->fetch();
         foreach ($add as [$t, $c, $def])
@@ -174,8 +187,8 @@ function ensure_schema(): void {
         // Team registration is now its own tournament kind (kind='team'): old tournaments with the checkbox "team registration possible" are converted.
         $db->exec("UPDATE reg_events SET kind='team' WHERE team_reg=1 AND kind='normal'");
         $db->exec("UPDATE reg_events SET team_reg=0 WHERE team_reg=1");
-        $_SESSION['schema_v'] = 20;
-        if (!COOKIES_OK) @file_put_contents(schema_marker(), '20');
+        $_SESSION['schema_v'] = schema_marker();
+        if (!COOKIES_OK) @file_put_contents(schema_marker(), '22');
     } catch (Throwable $x) { error_log('[anmeldung] Schema: ' . $x->getMessage()); }
 }
 function setting(string $k): string {
@@ -270,7 +283,7 @@ function page_head(string $title, string $nav = '', ?string $logo = null): void 
         . '<a href="' . e(lang_url('de')) . '" lang="de" hreflang="de" title="Deutsch" aria-label="Deutsch"' . (lang() === 'de' ? ' class="on" aria-current="true"' : '') . '>' . flag_svg('at') . '</a>'
         . '<a href="' . e(lang_url('en')) . '" lang="en" hreflang="en" title="English" aria-label="English"' . (lang() === 'en' ? ' class="on" aria-current="true"' : '') . '>' . flag_svg('gb') . '</a></div>';
     echo '<!doctype html><html lang="' . lang() . '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">'
-       . '<meta name="theme-color" content="#005f6a"><title>' . e($title) . '</title><link rel="stylesheet" href="style.css?v=' . (int)@filemtime(__DIR__ . '/style.css') . '"></head><body>'
+       . '<meta name="theme-color" content="#006c98"><title>' . e($title) . '</title><link rel="stylesheet" href="style.css?v=' . (int)@filemtime(__DIR__ . '/style.css') . '"></head><body>'
        . '<a class="skip" href="#main">' . e(t('Zum Inhalt springen')) . '</a>'
        . '<header class="top"><div class="top-in"><a class="brand" href="index.php"' . (site_title_hidden() ? ' aria-label="' . e(site_title()) . '"' : '') . '>' . logo_html() . (site_title_hidden() ? '' : '<strong>' . e(site_title()) . '</strong>') . '</a>'
        . ($nav !== '' ? '<nav class="topnav">' . $nav . '</nav>' : '') . $sw . '</div></header><main id="main">';
@@ -281,7 +294,7 @@ function page_foot(): void {
     $osiFile = ''; foreach (['osi-approved-license.svg', 'osi-approved-license.png'] as $f) if (is_file(__DIR__ . '/assets/' . $f)) { $osiFile = $f; break; }
     $osi = $osiFile !== '' ? '<a class="gplink" href="https://opensource.org/" target="_blank" rel="noopener" title="Open Source Initiative"><img src="assets/' . $osiFile . '" alt="OSI Approved License" height="51"></a>' : '';   // nur wenn die Logo-Datei vorhanden ist
     $src = setting('source_url') !== '' ? setting('source_url') : (is_file(__DIR__ . '/source.php') ? 'source.php' : '');
-    echo '</main><footer class="foot"><div class="foot-in"><div class="foot-l"><span class="ver">Version ' . APP_VERSION . (defined('ADMIN_VERSION') ? ' · admin.php ' . ADMIN_VERSION : '') . '</span>'
+    echo '</main><footer class="foot"><div class="foot-in"><div class="foot-l"><p class="custom">' . e(t('Custom Tool: Diese Anmeldeplattform ist ein eigenständiges Projekt und hat nichts mit dem ianseo-Team zu tun.')) . '</p><span class="ver">Version ' . APP_VERSION . (defined('ADMIN_VERSION') ? ' · admin.php ' . ADMIN_VERSION : '') . '</span>'
        . '<nav class="foot-nav"><a href="impressum.php">' . e(t('Impressum')) . '</a><a href="datenschutz.php">' . e(t('Datenschutzerklärung')) . '</a>'
        . ($pub ? '<a href="#" id="cookie-open">' . e(t('Cookie-Einstellungen')) . '</a>' : '') . ($src !== '' ? '<a href="' . e($src) . '">' . e(t('Quellcode (GitHub)')) . '</a>' : '') . '</nav></div>'
        . '<div class="foot-r">' . ($osi !== '' ? '<div class="lic-logos">' . $osi . '</div>' : '')
@@ -366,14 +379,27 @@ function event_organizer(array $t): string {
     $n = trim((string)($t['ToComDescr'] ?? ''));
     return $n !== '' ? $n : trim((string)($t['ToCommitee'] ?? ''));
 }
-// Datum und Ort aus den ianseo-Turnierdaten / date and place from the ianseo tournament data
+// Austragungsland (IOC-Code) aus den ianseo-Turnierinfos / host country (IOC code) from the ianseo tournament info
+function event_country(array $t): string {
+    foreach (['ToCountry', 'ToIocCode'] as $k) {
+        $c = strtoupper(trim((string)($t[$k] ?? '')));
+        if (preg_match('/^[A-Z]{3}$/', $c)) return $c;
+    }
+    return '';
+}
+// Länderflagge aus assets/flags/<IOC>.svg; leer, wenn Land oder Datei fehlt / empty if country or file is missing
+function country_flag(string $ioc): string {
+    if (!preg_match('/^[A-Z]{3}$/', $ioc) || !is_file(__DIR__ . '/assets/flags/' . $ioc . '.svg')) return '';
+    return '<img class="flag" src="assets/flags/' . $ioc . '.svg" width="30" height="20" alt="' . $ioc . '" title="' . e(ioc_name($ioc)) . '" loading="lazy">';
+}
+// Datum, Ort, Veranstalter, Land aus den ianseo-Turnierdaten / date, place, organiser, country
 function event_when_where(array $ev): array {
     $t = [];
-    try { $t = q("SELECT ToWhenFrom,ToWhenTo,ToWhere,ToComDescr,ToCommitee FROM Tournament WHERE ToId=?", [$ev['to_id']])->fetch() ?: []; } catch (Throwable $x) {}
+    try { $t = iq("SELECT * FROM Tournament WHERE ToId=?", [$ev['to_id']])->fetch() ?: []; } catch (Throwable $x) {}
     $from = fmt_date($t['ToWhenFrom'] ?? '');
     $to = fmt_date($t['ToWhenTo'] ?? '');
     $date = ($from === $to) ? $from : trim($from . ' – ' . $to, ' –');
-    return [$date, trim((string)($t['ToWhere'] ?? '')), event_organizer($t)];
+    return [$date, trim((string)($t['ToWhere'] ?? '')), event_organizer($t), event_country($t)];
 }
 // Turnierbeginn aus ianseo (für die Sortierung); ohne Datum = ganz unten / start date from ianseo (for sorting); no date = last
 function event_start_date(array $ev): string {
@@ -381,7 +407,7 @@ function event_start_date(array $ev): string {
     $k = (int)$ev['id'];
     if (!isset($c[$k])) {
         $d = '';
-        try { $d = (string)q("SELECT ToWhenFrom FROM Tournament WHERE ToId=?", [$ev['to_id']])->fetchColumn(); } catch (Throwable $x) {}
+        try { $d = (string)iq("SELECT ToWhenFrom FROM Tournament WHERE ToId=?", [$ev['to_id']])->fetchColumn(); } catch (Throwable $x) {}
         $c[$k] = ($d === '' || strncmp($d, '0000', 4) === 0) ? '9999-99-99' : $d;
     }
     return $c[$k];
@@ -391,24 +417,45 @@ function sort_events_by_date(array $rows): array {
     usort($rows, fn($a, $b) => [event_start_date($a), (int)$a['id']] <=> [event_start_date($b), (int)$b['id']]);
     return $rows;
 }
-// Eine Turnierkarte für die Startseite / one tournament card for the start page
-function event_card(array $ev): void {
-    [$date, $where, $org] = event_when_where($ev);
+// Turnierliste als Tabelle wie auf ianseo.net
+// tournament list as a table like on ianseo.net
+// Gruppen: "Anmeldung offen" (auch Turniere, deren Anmeldung noch startet) und "Anmeldung geschlossen",
+// innerhalb jeder Gruppe aufsteigend nach Turnierdatum / groups: "Registration open" (including tournaments whose
+// registration starts later) and "Registration closed", each group sorted by tournament date ascending
+function event_table(array $events): void {
+    $groups = ['Anmeldung offen' => [], 'Anmeldung geschlossen' => []];
+    foreach ($events as $ev) {
+        $key = (event_is_open($ev) || event_starts_later($ev)) ? 'Anmeldung offen' : 'Anmeldung geschlossen';
+        $groups[$key][] = $ev;
+    }
+    echo '<div class="tlist"><h2 class="tl-title">' . e(t('Turnierliste')) . '</h2><div class="tl-row tl-head" aria-hidden="true">';
+    echo '<span></span>';                      // Spalte Logo / logo column
+    foreach (['Bewerb', 'Veranstalter', 'Ort', 'Datum'] as $h) echo '<span>' . e(t($h)) . '</span>';
+    echo '</div>';
+    foreach ($groups as $label => $rows) {
+        if (!$rows) continue;
+        $rows = sort_events_by_date($rows);    // aufsteigend nach Turnierdatum / ascending by tournament date
+        echo '<h3 class="tl-group">' . e(t($label)) . '</h3>';
+        foreach ($rows as $ev) event_row($ev);
+    }
+    echo '</div>';
+}
+// Eine Zeile der Turnierliste / one row of the tournament list
+function event_row(array $ev): void {
+    [$date, $where, $org, $country] = event_when_where($ev);
     $tags = kind_tag($ev);
     if (event_starts_later($ev)) $tags .= ' <span class="tag">' . e(t('Anmeldung ab %s', fmt_date($ev['reg_start']))) . '</span>';
     elseif (empty($ev['is_open'])) $tags .= ' <span class="tag">' . e(t('Anmeldung geschlossen')) . '</span>';
-    echo '<a class="evcard" href="?e=' . (int)$ev['id'] . '">' . event_logo($ev, 'evcard-logo') . '<span class="evcard-body">';
-    if ($date !== '') echo '<span class="evcard-date">' . e($date) . '</span>';
-    echo '<strong class="evcard-title">' . e($ev['title']) . '</strong>';
-    $line = implode(' <span class="evcard-sep">|</span> ', array_map('e', array_filter([$org, $where], fn($v) => $v !== '')));
-    if ($line !== '') echo '<span class="evcard-where">' . $line . '</span>';
-    if (trim($tags) !== '') echo '<span class="evcard-tags">' . trim($tags) . '</span>';
-    echo '</span><span class="evcard-arrow" aria-hidden="true">→</span></a>';
+    echo '<a class="tl-row" href="?e=' . (int)$ev['id'] . '"><span class="tl-img">' . event_logo($ev, 'tl-logo') . '</span>';
+    echo '<span>' . e($ev['title']) . ' ' . trim($tags) . '</span>';
+    echo '<span>' . e($org) . '</span>';
+    echo '<span class="tl-where">' . ($where !== '' ? country_flag($country) . e($where) : '') . '</span>';
+    echo '<span>' . e($date) . '</span></a>';
 }
 // Eckdaten des Turniers (Kopfbereich)
 function event_head(array $ev): void {
     $t = [];
-    try { $t = q("SELECT * FROM Tournament WHERE ToId=?", [$ev['to_id']])->fetch() ?: []; } catch (Throwable $x) {}
+    try { $t = iq("SELECT * FROM Tournament WHERE ToId=?", [$ev['to_id']])->fetch() ?: []; } catch (Throwable $x) {}
     $from = fmt_date($t['ToWhenFrom'] ?? ''); $to = fmt_date($t['ToWhenTo'] ?? '');
     $date = ($from === $to) ? $from : trim($from . ' – ' . $to, ' –');
     $o = owner_of($ev); $items = [];
@@ -590,7 +637,50 @@ function purpose_text(array $ev, array $e, string $ref): string {
     $t = trim((string)($ev['ref_text'] ?? ''));
     return $t === '' ? $ref : strtr($t, ['{ref}' => $ref, '{vorname}' => $e['firstname'], '{nachname}' => $e['lastname']]);
 }
+// Zusatzfelder je Turnier, eine Zeile je Feld: "Bezeichnung", "Bezeichnung: A | B" (Auswahl), * am Zeilenende = Pflicht
+function extra_defs(array $ev): array {
+    $out = [];
+    foreach (preg_split('/\R/u', (string)($ev['extra_fields'] ?? '')) ?: [] as $line) {
+        $line = trim($line); $req = str_ends_with($line, '*'); $line = rtrim($line, '* ');
+        [$label, $opts] = array_pad(explode(':', $line, 2), 2, '');
+        if (trim($label) === '') continue;
+        $out[] = [trim($label), array_values(array_filter(array_map('trim', explode('|', $opts)), fn($o) => $o !== '')), $req];
+    }
+    return array_slice($out, 0, 10);
+}
+function extra_inputs(array $ev, array $val, bool $public = true): string {
+    $h = '';
+    foreach (extra_defs($ev) as $i => [$label, $opts, $req]) {
+        $v = is_string($val[$i] ?? null) ? $val[$i] : ''; $r = $req && $public ? ' required' : '';
+        $h .= '<label class="wide">' . e($label) . ($req ? ' *' : '');
+        if ($opts) {
+            $h .= '<select name="extra[' . $i . ']"' . $r . '><option value="">–</option>';
+            foreach ($opts as $o) $h .= '<option value="' . e($o) . '"' . ($v === $o ? ' selected' : '') . '>' . e($o) . '</option>';
+            $h .= '</select>';
+        } else $h .= '<input name="extra[' . $i . ']" maxlength="200" value="' . e($v) . '"' . $r . '>';
+        $h .= '</label>';
+    }
+    return $h;
+}
+function extra_read(array $ev, $post, array &$err): array {
+    $out = [];
+    foreach (extra_defs($ev) as $i => [$label, $opts, $req]) {
+        $v = is_array($post) && is_string($post[$i] ?? null) ? mb_substr(trim($post[$i]), 0, 200) : '';
+        if ($opts && !in_array($v, $opts, true)) $v = '';
+        if ($req && $v === '') $err[] = t('Bitte ausfüllen: %s', $label);
+        $out[$label] = $v;
+    }
+    return $out;
+}
+function extra_vals(array $r): array { return json_decode((string)($r['extra'] ?? ''), true) ?: []; }
+function extra_text(array $r): string {
+    $p = [];
+    foreach (extra_vals($r) as $k => $v) if ($v !== '') $p[] = $k . ': ' . $v;
+    return implode('; ', $p);
+}
+function extra_save(int $id, array $v): void { if ($v) q("UPDATE reg_entries SET extra=? WHERE id=?", [json_encode($v, JSON_UNESCAPED_UNICODE), $id]); }
 function qual_text(array $r): string {
+    if ((int)($r['qtype'] ?? 0) === 3) return ($r['qe'] ?? '') !== '' ? 'Ausnahme/Sonderregelung: ' . $r['qe'] : 'wird nachgereicht';
     if ((int)($r['qtype'] ?? 0) === 1) return '3 Turniere: ' . implode('; ', array_filter([$r['q1'], $r['q2'], $r['q3']]));
     if ((int)($r['qtype'] ?? 0) === 2) return 'ÖM/ÖSTM ' . $r['qy'] . ': ' . $r['qe'];
     return '';
@@ -599,7 +689,7 @@ function qual_text(array $r): string {
 // ---- Protokoll der Anmeldungen (Backend -> Protokoll) -------------------------------------------------
 const LOG_ACTIONS = ['anmeldung' => 'Neue Anmeldung', 'bezahlt' => 'Als bezahlt markiert', 'zurueck' => 'Zahlung zurückgesetzt', 'bearbeitet' => 'Anmeldung bearbeitet', 'verschoben' => 'Durchgang gewechselt',
     'geloescht' => 'Anmeldung gelöscht', 'import' => 'Import', 'ianseo_neu' => 'Nach ianseo übertragen', 'ianseo_entfernt' => 'Aus ianseo entfernt', 'abgleich' => 'Lizenzabgleich',
-    'turnier_auf' => 'Turnier geöffnet', 'turnier_zu' => 'Turnier geschlossen', 'durchgang_auf' => 'Durchgang geöffnet', 'durchgang_zu' => 'Durchgang geschlossen', 'turnier_geloescht' => 'Turnier entfernt', 'rundmail' => 'Rundmail gesendet', 'nachweis_ok' => 'Nachweis bestätigt', 'nachweis_zurueck' => 'Nachweis zurückgenommen', 'verein_uebernommen' => 'Verein aus Schützenliste übernommen'];
+    'turnier_auf' => 'Turnier geöffnet', 'backup' => 'Backup heruntergeladen', 'restore' => 'Backup eingespielt', 'turnier_zu' => 'Turnier geschlossen', 'durchgang_auf' => 'Durchgang geöffnet', 'durchgang_zu' => 'Durchgang geschlossen', 'turnier_geloescht' => 'Turnier entfernt', 'rundmail' => 'Rundmail gesendet', 'nachweis_ok' => 'Nachweis bestätigt', 'nachweis_zurueck' => 'Nachweis zurückgenommen', 'verein_uebernommen' => 'Verein aus Schützenliste übernommen'];
 function log_event(string $action, ?int $eventId = null, ?int $entryId = null, string $details = '', ?string $actor = null): void {
     try {
         q("INSERT INTO reg_log (ts,event_id,entry_id,user_id,actor,action,details) VALUES (?,?,?,?,?,?,?)",
@@ -817,10 +907,69 @@ function mail_render(array $ev, string $kind, string $lang, array $v): array {
     return [$custom !== null && $custom[0] !== '' ? $custom[0] : $subj, $custom !== null ? $custom[1] : $body];
 }
 
+// ---- Empfänger der Anmeldemails: nur die beim Turnier hinterlegten Personen ------------------------
+// Organisationsleitung, Turnierorganisation und Kassier:innen. Administratoren nur, wenn sie dort eingetragen sind.
+// Recipients of registration mails: only the people stored for this tournament.
+function event_orga_recipients(array $ev): array {
+    $rows = q("SELECT email FROM reg_users WHERE id=? OR id IN (SELECT user_id FROM reg_event_orga WHERE event_id=?) OR id IN (SELECT user_id FROM reg_event_users WHERE event_id=?)",
+        [(int)($ev['owner_id'] ?? 0), $ev['id'], $ev['id']])->fetchAll();
+    $out = [];
+    foreach ($rows as $r) if (filter_var($r['email'], FILTER_VALIDATE_EMAIL)) $out[mb_strtolower($r['email'])] = $r['email'];
+    return array_values($out);
+}
+function notify_orga(array $ev, string $subject, string $body): void {
+    foreach (event_orga_recipients($ev) as $to) send_mail($to, $subject, $body);
+}
+
+// ---- Mail an die Teilnehmer:innen bei Datenänderungen / mail to participants when their data changes ----
+// Stand einer Anmeldung als [Sprache, E-Mail, Felder] in der Sprache der Person
+function entry_snapshot(array $ev, int $id): ?array {
+    $r = q("SELECT * FROM reg_entries WHERE id=?", [$id])->fetch(); if (!$r) return null;
+    $l = ($r['lang'] ?? '') === 'en' ? 'en' : 'de';
+    $o = ianseo_opts((int)$ev['to_id']);
+    $s = q("SELECT no,name FROM reg_sessions WHERE id=?", [$r['session_id']])->fetch() ?: ['no' => '', 'name' => ''];
+    $team = !empty($r['team_id']) ? (string)q("SELECT name FROM reg_teams WHERE id=?", [$r['team_id']])->fetchColumn() : '';
+    $vals = [
+        'Vorname' => (string)$r['firstname'], 'Nachname' => (string)$r['lastname'],
+        'Geschlecht' => tl($l, $r['sex'] ? 'Weiblich' : 'Männlich'),
+        'Geburtsdatum' => fmt_date($r['dob'] ?? ''), 'Verein' => (string)$r['club'], 'Land' => (string)$r['country'],
+        'Lizenznummer' => (string)$r['license'], 'E-Mail' => (string)$r['email'],
+        'Bogenklasse' => stat_label((string)$r['division'], $o['div']), 'Altersklasse' => stat_label((string)$r['class'], $o['cls']),
+        'Durchgang' => $s['no'] . ($s['name'] !== '' ? ' – ' . $s['name'] : ''),
+        'Rollstuhl' => tl($l, !empty($r['wheelchair']) ? 'ja' : 'nein'),
+        'Mannschaft' => $team, 'Nachweis' => qual_text($r),
+    ];
+    return ['lang' => $l, 'email' => (string)$r['email'], 'vals' => $vals];
+}
+// Vergleicht mit dem Stand vor der Änderung und schickt die Mail. Rückgabe: null = nichts zu tun oder gesendet, sonst Fehlertext.
+function notify_change(array $ev, int $id, ?array $before): ?string {
+    $now = entry_snapshot($ev, $id);
+    if (!$before || !$now) return null;
+    $l = $now['lang']; $lines = [];
+    foreach ($now['vals'] as $k => $v) {
+        $old = $before['vals'][$k] ?? '';
+        if ($old !== $v) $lines[] = '- ' . tl($l, 'Änderung bei %s: von „%s“ auf „%s“', tl($l, $k), $old !== '' ? $old : '–', $v !== '' ? $v : '–');
+    }
+    if (!$lines || !filter_var($now['email'], FILTER_VALIDATE_EMAIL)) return null;
+    $owner = owner_of($ev);
+    $reply = $owner && filter_var($owner['email'], FILTER_VALIDATE_EMAIL) ? (string)$owner['email'] : null;
+    $body = tl($l, 'Hallo %s,', $now['vals']['Vorname']) . "\n\n"
+          . tl($l, 'deine Anmeldung zu „%s“ (Referenz %s) wurde geändert:', $ev['title'], ref_code((int)$ev['id'], $id)) . "\n\n"
+          . implode("\n", $lines) . "\n\n" . tl($l, 'Falls etwas nicht stimmt, wende dich bitte an die Organisationsleitung.')
+          . ($reply ? ' (' . $reply . ')' : '') . "\n\n" . tl($l, 'Schöne Grüße') . "\n" . tl($l, 'das Organisationsteam');
+    return send_mail($now['email'], tl($l, 'Änderung deiner Anmeldung: %s', $ev['title']), $body, $reply);
+}
+
 // ---- Starter-/Warteliste ------------------------------------------------
+// Rollstuhlfahrer:innen belegen 2 Startplätze / wheelchair users take 2 starting places
+function entry_weight(array $e): int { return !empty($e['wheelchair']) ? 2 : 1; }
+// Belegte Plätze einer Liste (Rollstuhl zählt doppelt) / places used by a list (wheelchair counts twice)
+function places_used(array $rows): int { $n = 0; foreach ($rows as $r) $n += entry_weight($r); return $n; }
 // Starter: bezahlt, in Zahlungsreihenfolge, bis zur Kapazität (0 = unbegrenzt). Bei ÖM/ÖSTM zusätzlich Nachweis verifiziert.
+// Rollstuhlfahrer:innen zählen mit 2 Plätzen: passt ein Platz nicht mehr, kommt die Anmeldung auf die Warteliste.
 // Warteliste: Überhang der Vollständigen, dann bezahlt ohne Nachweis, dann unbezahlt.
 // Starters: paid, in payment order, up to the capacity (0 = unlimited). For Austrian championships the evidence must be verified too.
+// Wheelchair users count as 2 places: when a place no longer fits the registration goes to the waiting list.
 // Waiting list: overflow of complete ones, then paid without evidence, then unpaid.
 function lists(int $sid): array {
     $cap = (int)q("SELECT capacity FROM reg_sessions WHERE id=?", [$sid])->fetchColumn();
@@ -830,15 +979,22 @@ function lists(int $sid): array {
     $ready = q($sql . ($oem ? "paid=1 AND qual_ok=1" : "paid=1") . " ORDER BY paid_at, id", [$sid])->fetchAll();
     $noProof = $oem ? q($sql . "paid=1 AND qual_ok=0 ORDER BY paid_at, id", [$sid])->fetchAll() : [];
     $unpaid = q($sql . "paid=0 ORDER BY created, id", [$sid])->fetchAll();
-    $starter = $cap > 0 ? array_slice($ready, 0, $cap) : $ready;
-    $overflow = $cap > 0 ? array_slice($ready, $cap) : [];
+    $starter = []; $overflow = [];
+    if ($cap > 0) {
+        $used = 0;
+        foreach ($ready as $e) {
+            $w = entry_weight($e);
+            if ($used + $w <= $cap) { $starter[] = $e; $used += $w; }
+            else $overflow[] = $e;
+        }
+    } else $starter = $ready;
     return [$starter, array_merge($overflow, $noProof, $unpaid), $cap];
 }
 
 // ---- ianseo-Zugriff -----------------------------------------------------
 function ins(string $table, array $row): int {
     static $cols = [];
-    if (!isset($cols[$table])) foreach (db()->query("SHOW COLUMNS FROM `$table`")->fetchAll() as $c) $cols[$table][$c['Field']] = $c;
+    if (!isset($cols[$table])) foreach (idb()->query("SHOW COLUMNS FROM `$table`")->fetchAll() as $c) $cols[$table][$c['Field']] = $c;
     $row = array_intersect_key($row, $cols[$table]);               // nur Spalten, die es in dieser ianseo-Version gibt
     foreach ($cols[$table] as $f => $c) {                          // NOT NULL ohne Default -> neutral füllen
         if (array_key_exists($f, $row) || $c['Null'] === 'YES' || $c['Default'] !== null || stripos((string)$c['Extra'], 'auto_increment') !== false) continue;
@@ -847,20 +1003,33 @@ function ins(string $table, array $row): int {
                  : (str_contains($t, 'date') ? '0000-00-00' : (preg_match('/int|decimal|float|double/', $t) ? 0 : '')));
     }
     $names = implode(',', array_map(fn($c) => "`$c`", array_keys($row)));
-    q("INSERT INTO `$table` ($names) VALUES (" . implode(',', array_fill(0, count($row), '?')) . ")", array_values($row));
-    return (int)db()->lastInsertId();
+    iq("INSERT INTO `$table` ($names) VALUES (" . implode(',', array_fill(0, count($row), '?')) . ")", array_values($row));
+    return (int)idb()->lastInsertId();
+}
+// Gästewertung: Altersklasse G, nur wenn sie im ianseo-Turnier angelegt ist
+const GUEST_CLASS = 'G';
+// Gleiche Person (Lizenz oder Name; Geburtsdatum nur, wenn beide bekannt) schon in dieser Bogen- UND Altersklasse, turnierweit
+function entry_duplicate(int $eid, string $lic, string $fn, string $ln, ?string $dob, string $div, string $cls, int $skip = 0): bool {
+    return (bool)q("SELECT 1 FROM reg_entries WHERE event_id=? AND division=? AND class=? AND id<>? AND ((?<>'' AND license=?) OR (lower(firstname)=lower(?) AND lower(lastname)=lower(?) AND (dob IS NULL OR ? IS NULL OR dob=?))) LIMIT 1",
+        [$eid, $div, $cls, $skip, $lic, $lic, $fn, $ln, $dob, $dob])->fetch();
+}
+function duplicate_message(array $opts, string $cls): string {
+    $m = t('Diese Person ist bei diesem Turnier in dieser Bogen- und Altersklasse bereits angemeldet.');
+    if ($cls !== GUEST_CLASS && isset($opts['cls'][GUEST_CLASS])) $m .= ' ' . t('Für einen weiteren Start bitte die Gästewertung verwenden (Altersklasse G).');
+    return $m;
 }
 function ianseo_opts(int $to): array {
     $d = $c = $cs = [];
     try {
-        foreach (q("SELECT DivId,DivDescription FROM Divisions WHERE DivTournament=? AND DivAthlete=1 ORDER BY DivViewOrder", [$to]) as $r) $d[$r['DivId']] = $r['DivDescription'];
-        foreach (q("SELECT ClId,ClDescription FROM Classes WHERE ClTournament=? AND ClAthlete=1 ORDER BY ClViewOrder", [$to]) as $r) $c[$r['ClId']] = $r['ClDescription'];
+        foreach (iq("SELECT DivId,DivDescription FROM Divisions WHERE DivTournament=? AND DivAthlete=1 ORDER BY DivViewOrder", [$to]) as $r) $d[$r['DivId']] = $r['DivDescription'];
+        foreach (iq("SELECT ClId,ClDescription FROM Classes WHERE ClTournament=? AND ClAthlete=1 ORDER BY ClViewOrder", [$to]) as $r) $c[$r['ClId']] = $r['ClDescription'];
     } catch (Throwable $x) {}
     // Geschlecht je Altersklasse: 0 = männlich, 1 = weiblich, -1 = beide; fehlt die Spalte, gelten alle Klassen für beide
     // Gender per age class: 0 = male, 1 = female, -1 = both; if the column is missing every class counts for both
     try {
-        foreach (q("SELECT ClId,ClSex FROM Classes WHERE ClTournament=? AND ClAthlete=1", [$to]) as $r) $cs[$r['ClId']] = (int)$r['ClSex'];
+        foreach (iq("SELECT ClId,ClSex FROM Classes WHERE ClTournament=? AND ClAthlete=1", [$to]) as $r) $cs[$r['ClId']] = (int)$r['ClSex'];
     } catch (Throwable $x) {}
+    if (isset($c[GUEST_CLASS])) $cs[GUEST_CLASS] = -1;
     return ['div' => $d, 'cls' => $c, 'clsex' => $cs];
 }
 // Vereinsname für ianseo: genau so, wie er in der Vereinsliste steht. Es wird kein Bundesland-Kürzel automatisch davorgesetzt.
@@ -870,10 +1039,10 @@ function club_label(array $club): string {
 }
 function ianseo_country(int $to, string $club, string $code = ''): int {
     $club = trim($club) !== '' ? trim($club) : 'Einzel';
-    $co = $code !== '' ? q("SELECT CoId FROM Countries WHERE CoTournament=? AND CoCode=? LIMIT 1", [$to, substr($code, 0, 10)])->fetchColumn() : false;
+    $co = $code !== '' ? iq("SELECT CoId FROM Countries WHERE CoTournament=? AND CoCode=? LIMIT 1", [$to, substr($code, 0, 10)])->fetchColumn() : false;
     if (!$co) {
         $gen = strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $club), 0, 10)) ?: 'EINZEL';
-        $co = q("SELECT CoId FROM Countries WHERE CoTournament=? AND (CoName=? OR CoNameComplete=? OR CoCode=? OR CoCode=?) ORDER BY CoId LIMIT 1", [$to, $club, $club, $club, $gen])->fetchColumn();
+        $co = iq("SELECT CoId FROM Countries WHERE CoTournament=? AND (CoName=? OR CoNameComplete=? OR CoCode=? OR CoCode=?) ORDER BY CoId LIMIT 1", [$to, $club, $club, $club, $gen])->fetchColumn();
     }
     if (!$co) {
         $c = $code !== '' ? club_by_code($code) : null;                    // Name wie in der Vereinsliste / name as in the club list
@@ -885,7 +1054,7 @@ function ianseo_country(int $to, string $club, string $code = ''): int {
 // Eintrag in ianseo-Countries über das Kürzel suchen, sonst anlegen (das Kürzel ist je Turnier eindeutig)
 // Find an ianseo Countries entry by its code, create it if missing (the code is unique per tournament)
 function ianseo_country_row(int $to, string $code, string $short, string $long): int {
-    $find = fn() => q("SELECT CoId FROM Countries WHERE CoTournament=? AND CoCode=? ORDER BY CoId LIMIT 1", [$to, $code])->fetchColumn();
+    $find = fn() => iq("SELECT CoId FROM Countries WHERE CoTournament=? AND CoCode=? ORDER BY CoId LIMIT 1", [$to, $code])->fetchColumn();
     $id = $find();
     if ($id) return (int)$id;
     try {
@@ -940,11 +1109,19 @@ function ianseo_team(int $to, int $teamId): int {
 // Field EnCountry2 for ianseo: the team for team members, otherwise the federal state (if the column exists)
 function ianseo_state_fields(int $to, array $e): array {
     static $hasColumn = null;
-    if ($hasColumn === null) $hasColumn = (bool)q("SHOW COLUMNS FROM Entries LIKE 'EnCountry2'")->fetch();
+    if ($hasColumn === null) $hasColumn = (bool)iq("SHOW COLUMNS FROM Entries LIKE 'EnCountry2'")->fetch();
     if (!$hasColumn) return [];
     $teamId = (int)($e['team_id'] ?? 0);
     $id = $teamId > 0 ? ianseo_team($to, $teamId) : ianseo_state($to, (string)($e['club_code'] ?? ''));
     return $id > 0 ? ['EnCountry2' => $id] : [];
+}
+// Rollstuhl-Häkchen für ianseo (EnWChair), nur wenn die Spalte in dieser ianseo-Version existiert
+// Wheelchair flag for ianseo (EnWChair), only if the column exists in this ianseo version
+function ianseo_wheelchair(array $e): array {
+    if (empty($e['wheelchair'])) return [];
+    static $has = null;
+    if ($has === null) { try { $has = (bool)iq("SHOW COLUMNS FROM Entries LIKE 'EnWChair'")->fetch(); } catch (Throwable $x) { $has = false; } }
+    return $has ? ['EnWChair' => 1] : [];
 }
 // Felder für Anmeldung UND spätere Änderungen (ianseo: EnName = Vorname, EnFirstName = Familienname)
 function ianseo_fields(array $e): array {
@@ -955,30 +1132,30 @@ function ianseo_fields(array $e): array {
         'EnName' => mb_substr($e['firstname'], 0, 30), 'EnFirstName' => mb_substr($e['lastname'], 0, 30),
         'EnOdfShortname' => mb_substr(mb_substr($e['firstname'], 0, 1) . '. ' . strtoupper(strtr($e['lastname'], ['ä' => 'a', 'ö' => 'o', 'ü' => 'u', 'Ä' => 'A', 'Ö' => 'O', 'Ü' => 'U', 'ß' => 'ss'])), 0, 18),
         'EnSex' => (int)$e['sex'], 'EnDob' => $dob,
-    ] + (!empty($e['country']) ? ['EnIocCode' => $e['country']] : []);
+    ] + (!empty($e['country']) ? ['EnIocCode' => $e['country']] : []) + ianseo_wheelchair($e);
 }
 function ianseo_add(int $to, array $e, int $sesNo): int {
-    db()->beginTransaction();
+    idb()->beginTransaction();
     try {
         $id = ins('Entries', ianseo_fields($e) + [
             'EnTournament' => $to, 'EnSubClass' => '', 'EnCountry' => ianseo_country($to, $e['club'], (string)($e['club_code'] ?? '')), 'EnStatus' => 0,
             'EnIndClEvent' => 1, 'EnTeamClEvent' => 0, 'EnIndFEvent' => 1, 'EnTeamFEvent' => 1, 'EnTeamMixEvent' => 1, 'EnAthlete' => 1,     // Mannschaftsfinale + Mixed Team = ja / team final + mixed team = yes
         ] + ianseo_state_fields($to, $e));
         ins('Qualifications', ['QuId' => $id, 'QuSession' => $sesNo]);
-        db()->commit();
+        idb()->commit();
         return $id;
-    } catch (Throwable $x) { db()->rollBack(); throw $x; }
+    } catch (Throwable $x) { idb()->rollBack(); throw $x; }
 }
 function ianseo_update(int $to, array $e): void {
     $f = ianseo_fields($e) + ['EnCountry' => ianseo_country($to, $e['club'], (string)($e['club_code'] ?? ''))] + ianseo_state_fields($to, $e);
-    q("UPDATE Entries SET " . implode(',', array_map(fn($c) => "`$c`=?", array_keys($f))) . " WHERE EnId=? AND EnTournament=?",
+    iq("UPDATE Entries SET " . implode(',', array_map(fn($c) => "`$c`=?", array_keys($f))) . " WHERE EnId=? AND EnTournament=?",
       [...array_values($f), (int)$e['en_id'], $to]);
 }
 function ianseo_remove(int $to, int $enId): void {
-    $score = q("SELECT QuScore FROM Qualifications WHERE QuId=?", [$enId])->fetchColumn();
+    $score = iq("SELECT QuScore FROM Qualifications WHERE QuId=?", [$enId])->fetchColumn();
     if ($score !== false && (int)$score > 0) throw new RuntimeException(t('hat bereits Ergebnisse in ianseo – nicht gelöscht'));
-    q("DELETE FROM Qualifications WHERE QuId=?", [$enId]);
-    q("DELETE FROM Entries WHERE EnId=? AND EnTournament=?", [$enId, $to]);
+    iq("DELETE FROM Qualifications WHERE QuId=?", [$enId]);
+    iq("DELETE FROM Entries WHERE EnId=? AND EnTournament=?", [$enId, $to]);
 }
 // Gleicht ianseo mit der aktuellen Starterliste ab: Starter rein (+ Bestätigungsmail), Wartende raus.
 function sync_event(int $eid): array {
@@ -1039,6 +1216,30 @@ function csv_rows(string $path, array $cols, array $required): array {
     fclose($h);
     return $rows;
 }
+// CSV ohne Rücksicht auf die Überschriften: die REIHENFOLGE der Spalten zählt.
+// Die erste Zeile gilt als Kopfzeile, wenn ihre erste Spalte keine Ziffer enthält.
+function csv_ordered(string $path, array $names, int $min): array {
+    $raw = (string)file_get_contents($path);
+    if (str_starts_with($raw, "\xEF\xBB\xBF")) $raw = substr($raw, 3);
+    if (!mb_check_encoding($raw, 'UTF-8')) $raw = mb_convert_encoding($raw, 'UTF-8', 'Windows-1252');
+    $first = (string)strtok($raw, "\n"); $delim = ';'; $max = -1;
+    foreach ([';', ',', "\t"] as $d) { $c = substr_count($first, $d); if ($c > $max) { $max = $c; $delim = $d; } }
+    $h = fopen('php://temp', 'r+'); fwrite($h, $raw); rewind($h);
+    $rows = []; $line = 0;
+    while (($r = fgetcsv($h, 0, $delim, '"', '')) !== false) {
+        if ($r === [null]) continue;
+        if (++$line === 1) {
+            if (count($r) < $min) throw new RuntimeException(t('Die Datei hat zu wenige Spalten (mindestens %d nötig).', $min));
+            if (!preg_match('/\d/', (string)$r[0])) continue;
+        }
+        $row = [];
+        foreach ($names as $i => $name) if (isset($r[$i])) $row[$name] = trim((string)$r[$i]);
+        if (count($row) >= $min) $rows[] = $row;
+    }
+    fclose($h);
+    if (!$rows) throw new RuntimeException(t('Datei ist leer.'));
+    return $rows;
+}
 function import_table(string $table, array $fields, array $rows, bool $replace): int {
     set_time_limit(300);
     db()->beginTransaction();
@@ -1049,29 +1250,27 @@ function import_table(string $table, array $fields, array $rows, bool $replace):
         db()->commit(); return $n;
     } catch (Throwable $x) { db()->rollBack(); throw $x; }
 }
-// Gemeinsame Stammdaten-CSV: Lizenznummer, Vorname, Nachname, Vereinsnummer, Vereinsname, Bundeslandkürzel, Bundeslandname (+ optional Geschlecht)
+// Erlaubte Altersklassen: Trenner Komma oder Semikolon, leer = alle / allowed age classes, empty = all
+function split_classes(string $s): array {
+    return array_values(array_unique(array_filter(array_map(fn($c) => mb_strtoupper(trim($c)), preg_split('/[,;]+/', $s) ?: []), fn($c) => $c !== '')));
+}
+// Gemeinsame Stammdaten-CSV in fester Reihenfolge: Lizenznummer, Vorname, Nachname, Vereinsnummer, Vereinsname, Bundeslandkürzel, Bundeslandname (+ optional Geschlecht)
 // Liefert [Anzahl Schützen, Anzahl Vereine]
 function import_master(string $path, bool $replace): array {
-    $rows = csv_rows($path, [
-        'license' => ['erfnr', 'erfnummer', 'lizenz', 'lizenznr', 'lizenznummer'],
-        'firstname' => ['vorname', 'schutzenvorname', 'schuetzenvorname'],
-        'lastname' => ['nachname', 'schutzennachname', 'schuetzennachname', 'familienname'],
-        'club_code' => ['vereinsnummer', 'vereinsnr', 'vnr'],
-        'sex' => ['geschlecht', 'sex', 'gender'],
-        'short' => ['vereinskurzel', 'vereinskuerzel', 'vereinsk'],
-        'club' => ['vereinsname', 'verein'],
-        'state_code' => ['bundeslandkurzel', 'bundeslandkuerzel', 'blkurzl', 'blkuerzl', 'blk'],
-        'state' => ['bundeslandname', 'bundesland'],
-    ], ['license', 'firstname', 'lastname']);
+    // Reihenfolge ist fix, die Überschriften sind egal; die ersten 3 Spalten sind Pflicht
+    $rows = csv_ordered($path, ['license', 'firstname', 'lastname', 'club_code', 'club', 'state_code', 'state', 'sex', 'classes'], 3);
     $ath = []; $clubs = [];
+    // Ohne Spalte "Altersklassen" bleiben beim Ergänzen die bisherigen Werte erhalten
+    $old = $replace ? [] : q("SELECT license,classes FROM reg_athletes WHERE classes<>''")->fetchAll(PDO::FETCH_KEY_PAIR);
     foreach ($rows as $r) {
         if ($r['license'] === '' || $r['lastname'] === '') continue;
-        $code = mb_substr($r['club_code'] ?? ($r['short'] ?? ''), 0, 20);         // ohne Spalte "Vereinsnummer": Kürzel als Code
-        $ath[] = ['license' => mb_substr($r['license'], 0, 25), 'lastname' => mb_substr($r['lastname'], 0, 60), 'firstname' => mb_substr($r['firstname'], 0, 60), 'club_code' => $code, 'sex' => norm_sex($r['sex'] ?? '')];
+        $code = mb_substr($r['club_code'] ?? '', 0, 20);
+        $ath[] = ['license' => mb_substr($r['license'], 0, 25), 'lastname' => mb_substr($r['lastname'], 0, 60), 'firstname' => mb_substr($r['firstname'], 0, 60), 'club_code' => $code, 'sex' => norm_sex($r['sex'] ?? ''),
+            'classes' => mb_substr(isset($r['classes']) ? implode(',', split_classes($r['classes'])) : (string)($old[$r['license']] ?? ''), 0, 100)];
         if ($code !== '' && ($r['club'] ?? '') !== '' && !isset($clubs[$code]))
             $clubs[$code] = ['code' => $code, 'name' => mb_substr($r['club'], 0, 150), 'short' => mb_substr($r['short'] ?? '', 0, 30), 'state_code' => mb_substr($r['state_code'] ?? '', 0, 10), 'state' => mb_substr($r['state'] ?? '', 0, 60)];
     }
-    $na = import_table('reg_athletes', ['license', 'lastname', 'firstname', 'club_code', 'sex'], $ath, $replace);
+    $na = import_table('reg_athletes', ['license', 'lastname', 'firstname', 'club_code', 'sex', 'classes'], $ath, $replace);
     $nc = $clubs ? import_table('reg_clubs', ['code', 'name', 'short', 'state_code', 'state'], array_values($clubs), $replace) : 0;
     return [$na, $nc];
 }
@@ -1084,10 +1283,10 @@ function parse_date(string $s): ?string {
     }
     return null;
 }
-function ianseo_find(int $to, string $ln, string $fn, string $lic): ?int {          // vorhandenen ianseo-Eintrag finden (kein Duplikat anlegen)
+function ianseo_find(int $to, string $ln, string $fn, string $lic, string $div, string $cls): ?int {          // vorhandenen ianseo-Eintrag finden (kein Duplikat anlegen)
     $cand = null;
-    if ($lic !== '') { $by = q("SELECT EnId FROM Entries WHERE EnTournament=? AND EnCode=?", [$to, $lic])->fetchAll(PDO::FETCH_COLUMN); if (count($by) === 1) $cand = (int)$by[0]; }
-    if ($cand === null) { $ids = q("SELECT EnId FROM Entries WHERE EnTournament=? AND EnFirstName=? AND EnName=?", [$to, $ln, $fn])->fetchAll(PDO::FETCH_COLUMN); if (count($ids) === 1) $cand = (int)$ids[0]; }
+    if ($lic !== '') { $by = iq("SELECT EnId FROM Entries WHERE EnTournament=? AND EnCode=? AND EnDivision=? AND EnClass=?", [$to, $lic, $div, $cls])->fetchAll(PDO::FETCH_COLUMN); if (count($by) === 1) $cand = (int)$by[0]; }
+    if ($cand === null) { $ids = iq("SELECT EnId FROM Entries WHERE EnTournament=? AND EnFirstName=? AND EnName=? AND EnDivision=? AND EnClass=?", [$to, $ln, $fn, $div, $cls])->fetchAll(PDO::FETCH_COLUMN); if (count($ids) === 1) $cand = (int)$ids[0]; }
     if ($cand !== null && q("SELECT 1 FROM reg_entries WHERE en_id=?", [$cand])->fetch()) return null;
     return $cand;
 }
@@ -1098,6 +1297,7 @@ function import_entries(array $ev, string $path): array {
         'club' => ['verein', 'vereinsname'], 'club_code' => ['vereinsnummer'], 'license' => ['lizenz', 'lizenznummer'], 'email' => ['email', 'emailadresse'],
         'country' => ['land', 'ioccode', 'nation'], 'division' => ['bogenklasse', 'division'], 'class' => ['altersklasse', 'klasse'], 'paid' => ['bezahlt'], 'paid_at' => ['bezahltam'],
         'qtype' => ['nachweistyp'], 'q1' => ['turnier1'], 'q2' => ['turnier2'], 'q3' => ['turnier3'], 'qy' => ['omjahr'], 'qe' => ['omturnier'], 'created' => ['angemeldetam'],
+        'wheelchair' => ['rollstuhl', 'rollstuhlfahrer', 'wheelchair'],
     ], ['session', 'lastname', 'firstname', 'division', 'class']);
     $o = ianseo_opts((int)$ev['to_id']); $ses = [];
     foreach (q("SELECT * FROM reg_sessions WHERE event_id=?", [$ev['id']])->fetchAll() as $s) $ses[(int)$s['no']] = $s;
@@ -1118,17 +1318,18 @@ function import_entries(array $ev, string $path): array {
             $dob = $dob ? substr($dob, 0, 10) : null;
             $club = $g('club'); $cc = $g('club_code');
             if ($cc !== '' && ($c = club_by_code($cc))) { if ($club === '') $club = $c['name']; } elseif ($cc === '') $cc = club_code_by_name($club);
-            if (q("SELECT 1 FROM reg_entries WHERE event_id=? AND session_id=? AND lower(firstname)=lower(?) AND lower(lastname)=lower(?) AND dob <=> ?", [$ev['id'], $s['id'], $g('firstname'), $g('lastname'), $dob])->fetch()) { $dup++; continue; }
+            if (entry_duplicate((int)$ev['id'], $g('license'), $g('firstname'), $g('lastname'), $dob, $g('division'), $g('class'))) { $dup++; continue; }
             $paid = in_array(mb_strtolower($g('paid')), ['ja', 'j', '1', 'x', 'yes', 'true'], true) ? 1 : 0;
             $paidAt = $paid ? (parse_date($g('paid_at')) ?? date('Y-m-d H:i:s')) : null;
-            $qt = $ev['kind'] === 'oem' && in_array((int)$g('qtype'), [1, 2], true) ? (int)$g('qtype') : null;
+            $qt = $ev['kind'] === 'oem' && in_array((int)$g('qtype'), [1, 2, 3], true) ? (int)$g('qtype') : null;
             $lic = $g('license'); $ctry = strtoupper($g('country')); if ($ctry === 'AUT' || !preg_match('/^[A-Z]{3}$/', $ctry)) $ctry = '';
+            $wh = in_array(mb_strtolower($g('wheelchair')), ['ja', 'j', '1', 'x', 'yes', 'true'], true) ? 1 : 0;   // Rollstuhlfahrer:in
             $lc = lic_status($lic, $g('lastname'), $g('firstname')); if ($ctry !== '' && $lc !== 'frei') $lc = 'ausland';
-            q("INSERT INTO reg_entries (event_id,session_id,firstname,lastname,sex,dob,club,license,email,division,class,paid,paid_at,qtype,q1,q2,q3,qy,qe,club_code,lic_check,created,country) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            q("INSERT INTO reg_entries (event_id,session_id,firstname,lastname,sex,dob,club,license,email,division,class,paid,paid_at,qtype,q1,q2,q3,qy,qe,club_code,lic_check,created,country,wheelchair) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
               [$ev['id'], $s['id'], $g('firstname'), $g('lastname'), $sex, $dob, $club, $lic, $g('email'), $g('division'), $g('class'), $paid, $paidAt, $qt, $g('q1'), $g('q2'), $g('q3'), $g('qy'), $g('qe'),
-               $cc, $lc, parse_date($g('created')) ?? date('Y-m-d H:i:s'), $ctry]);
+               $cc, $lc, parse_date($g('created')) ?? date('Y-m-d H:i:s'), $ctry, $wh]);
             $newId = (int)db()->lastInsertId();
-            if ($paid && ($en = ianseo_find((int)$ev['to_id'], $g('lastname'), $g('firstname'), $lic))) q("UPDATE reg_entries SET en_id=? WHERE id=?", [$en, $newId]);
+            if ($paid && ($en = ianseo_find((int)$ev['to_id'], $g('lastname'), $g('firstname'), $lic, $g('division'), $g('class')))) q("UPDATE reg_entries SET en_id=? WHERE id=?", [$en, $newId]);
             $ok++;
         }
         $err = array_merge($err, array_map(fn($m) => 'ianseo: ' . $m, sync_event((int)$ev['id'])));
@@ -1144,21 +1345,37 @@ function same_person(array $a, string $ln, string $fn): bool { return norm_name(
 // Status der Lizenznummer: ok | unbekannt | abweichend | '' (keine Liste / keine Nummer)
 function lic_status(string $lic, string $ln, string $fn): string {
     if (preg_match('/^LL\d+$/', $lic)) return 'frei';                      // automatisch vergebene Nummer (lizenzfrei)
-    if ($lic === '' || !athletes_loaded()) return '';
-    $a = athlete_by_license($lic);
-    return !$a ? 'unbekannt' : (same_person($a, $ln, $fn) ? 'ok' : 'abweichend');
+    if ($lic === '' || !athletes_available()) return '';
+    $a = athlete_find($lic);
+    return !$a ? 'unbekannt' : ($a['lastname'] === '' || same_person($a, $ln, $fn) ? 'ok' : 'abweichend');
 }
 // ---- Externe Lizenz-Schnittstelle (API, OAuth2 client_credentials) – optional, in den Einstellungen aktivierbar --------
 function api_cfg(): array {
     $d = ['enabled' => false, 'base' => 'https://www.archeryaustria.net/api/v2', 'token_url' => '', 'auth' => 'form', 'client_id' => '', 'secret' => '',
           'path' => '/ext/licence/check', 'method' => 'GET', 'param' => 'licence', 'found_key' => 'valid', 'first_key' => 'firstname', 'last_key' => 'lastname',
-          'club_code_key' => 'club_id', 'club_name_key' => 'club_name', 'sex_key' => 'gender', 'check_club' => false];
+          'club_code_key' => 'club_id', 'club_name_key' => 'club_name', 'sex_key' => 'gender', 'classes_key' => '', 'check_club' => false];
     $j = setting('api_config'); $c = $j !== '' ? (json_decode($j, true) ?: []) : [];
     $c = array_merge($d, $c); $c['secret'] = dec((string)$c['secret']);
     return $c;
 }
 function api_enabled(): bool { $c = api_cfg(); return !empty($c['enabled']) && str_starts_with(strtolower($c['base']), 'https://') && $c['client_id'] !== '' && $c['secret'] !== ''; }
-function athletes_available(): bool { return athletes_loaded() || api_enabled() || sql_enabled(); }
+// Genau EINE Quelle für die Lizenzprüfung: Stammdaten ('local'), SQL oder API / exactly ONE source for the licence check
+function lic_source(): string {
+    $s = setting('lic_source');
+    if (in_array($s, ['local', 'sql', 'api'], true)) return $s;
+    return athletes_loaded() ? 'local' : (sql_enabled() ? 'sql' : (api_enabled() ? 'api' : 'local'));   // noch nichts gewählt / nothing chosen yet
+}
+function athletes_available(): bool {
+    return match (lic_source()) { 'sql' => sql_enabled(), 'api' => api_enabled(), default => athletes_loaded() };
+}
+// Geschlechterkürzel, das in den erlaubten Altersklassen für "AK" eingesetzt wird / gender code replacing "AK" in allowed classes
+const GENDER_CODES = [0 => 'M', 1 => 'W'];
+function allowed_classes(string $s, ?int $sex): array {
+    $codes = isset(GENDER_CODES[$sex ?? -1]) ? [GENDER_CODES[$sex]] : array_values(GENDER_CODES);   // Geschlecht unbekannt: beide
+    $out = [];
+    foreach (split_classes($s) as $c) foreach ($codes as $g) $out[] = str_replace('AK', $g, $c);
+    return array_values(array_unique($out));
+}
 // Geschlecht normalisieren: 0 = männlich, 1 = weiblich, null = unbekannt (Ziffern werden bewusst nicht gedeutet)
 function norm_sex($v): ?int {
     $v = mb_strtolower(trim((string)$v));
@@ -1171,7 +1388,7 @@ function truthy($v): bool { return in_array(strtolower(is_bool($v) ? ($v ? 'true
 // ---- Externe SQL-Datenbank (nur Lesezugriff) – optional, in den Einstellungen aktivierbar ----------------------------
 function sql_cfg(): array {
     $d = ['enabled' => false, 'driver' => 'mysql', 'host' => '', 'port' => '', 'db' => '', 'user' => '', 'pass' => '', 'table' => '', 'license_col' => '', 'first_col' => '', 'last_col' => '',
-          'club_code_col' => '', 'club_name_col' => '', 'sex_col' => '', 'valid_col' => '', 'check_club' => false];
+          'club_code_col' => '', 'club_name_col' => '', 'sex_col' => '', 'classes_col' => '', 'valid_col' => '', 'check_club' => false];
     $j = setting('sql_config'); $c = $j !== '' ? (json_decode($j, true) ?: []) : [];
     $c = array_merge($d, $c); $c['pass'] = dec((string)$c['pass']);
     return $c;
@@ -1202,11 +1419,11 @@ function sql_licence_lookup(string $lic): array {
     try {
         $drv = $c['driver']; $pdo = sql_pdo($c);
         $col = fn(string $k, string $alias) => $c[$k] !== '' && sql_ident_ok($c[$k]) ? sql_qid($drv, $c[$k]) . ' AS ' . $alias : 'NULL AS ' . $alias;
-        $sel = implode(', ', [sql_qid($drv, $c['license_col']) . ' AS c_lic', $col('first_col', 'c_fn'), $col('last_col', 'c_ln'), $col('club_code_col', 'c_cc'), $col('club_name_col', 'c_cn'), $col('sex_col', 'c_sx'), $col('valid_col', 'c_vd')]);
+        $sel = implode(', ', [sql_qid($drv, $c['license_col']) . ' AS c_lic', $col('first_col', 'c_fn'), $col('last_col', 'c_ln'), $col('club_code_col', 'c_cc'), $col('club_name_col', 'c_cn'), $col('sex_col', 'c_sx'), $col('classes_col', 'c_kl'), $col('valid_col', 'c_vd')]);
         $st = $pdo->prepare('SELECT ' . ($drv === 'sqlsrv' ? 'TOP 1 ' : '') . $sel . ' FROM ' . sql_qid($drv, $c['table']) . ' WHERE ' . sql_qid($drv, $c['license_col']) . ' = ?' . ($drv === 'sqlsrv' ? '' : ' LIMIT 1'));
         $st->execute([$lic]); $r = $st->fetch();
         if (!$r) return ['found' => false, 'data' => null, 'error' => ''];
-        $d = ['first' => (string)$r['c_fn'], 'last' => (string)$r['c_ln'], 'club_code' => (string)$r['c_cc'], 'club' => (string)$r['c_cn'], 'sex' => norm_sex($r['c_sx']), 'found' => $r['c_vd'] !== null ? truthy($r['c_vd']) : true];
+        $d = ['first' => (string)$r['c_fn'], 'last' => (string)$r['c_ln'], 'club_code' => (string)$r['c_cc'], 'club' => (string)$r['c_cn'], 'sex' => norm_sex($r['c_sx']), 'classes' => (string)$r['c_kl'], 'found' => $r['c_vd'] !== null ? truthy($r['c_vd']) : true];
         return ['found' => $d['found'], 'data' => $d, 'error' => ''];
     } catch (Throwable $x) { error_log('[anmeldung] SQL-Abfrage: ' . $x->getMessage()); return ['found' => false, 'data' => null, 'error' => $x->getMessage()]; }
 }
@@ -1262,6 +1479,8 @@ function api_map($j, array $c): array {
     if (is_array($j) && isset($j[0]) && is_array($j[0])) $j = $j[0];
     $g = fn(string $k) => (string)(is_scalar($v = dot_get($j, $k)) ? $v : '');
     $d = ['first' => $g($c['first_key']), 'last' => $g($c['last_key']), 'club_code' => $g($c['club_code_key']), 'club' => $g($c['club_name_key']), 'sex' => norm_sex($g((string)($c['sex_key'] ?? '')))];
+    $kl = dot_get($j, (string)($c['classes_key'] ?? ''));
+    $d['classes'] = is_array($kl) ? implode(',', array_filter($kl, 'is_scalar')) : (string)$kl;
     $flag = dot_get($j, (string)$c['found_key']);
     $any = $d['first'] !== '' || $d['last'] !== '' || $d['club_code'] !== '' || $d['club'] !== '';
     $d['found'] = $flag !== null && is_scalar($flag) ? truthy($flag) : $any;
@@ -1280,19 +1499,23 @@ function api_licence_lookup(string $lic): array {
     q("REPLACE INTO reg_api_cache (k,data,ts) VALUES (?,?,?)", [$k, json_encode($d, JSON_UNESCAPED_UNICODE), time()]);
     return ['found' => !empty($d['found']), 'data' => $d, 'error' => ''];
 }
-// Schütze zu einer Lizenznummer: zuerst die lokale Stammdaten-Liste, dann (falls aktiv) die externe SQL-Datenbank, dann die API
-function athlete_find(string $lic, bool $ext = true): ?array {
-    $lic = trim($lic); if ($lic === '') return null;
-    if ($a = athlete_by_license($lic)) { $a['sex'] = ($a['sex'] ?? null) === null ? null : (int)$a['sex']; return $a + ['src' => 'local', 'club_name' => '']; }
-    if (!$ext) return null;
-    foreach (['sql' => sql_enabled(), 'api' => api_enabled()] as $src => $on) {
-        if (!$on) continue;
-        $r = $src === 'sql' ? sql_licence_lookup($lic) : api_licence_lookup($lic);
-        if (!$r['found'] || !$r['data']) continue;
-        $d = $r['data'];
-        return ['license' => $lic, 'lastname' => $d['last'], 'firstname' => $d['first'], 'club_code' => $d['club_code'], 'club_name' => $d['club'], 'sex' => $d['sex'] ?? null, 'src' => $src];
+// Schütze zu einer Lizenznummer aus der gewählten Quelle. Fehler der externen Quelle stehen in $GLOBALS['lic_error'].
+// Archer for a licence number from the selected source. Errors of the external source are stored in $GLOBALS['lic_error'].
+function athlete_find(string $lic): ?array {
+    $GLOBALS['lic_error'] = '';
+    $lic = trim($lic); if ($lic === '' || !athletes_available()) return null;
+    $src = lic_source();
+    if ($src === 'local') {
+        $a = athlete_by_license($lic); if (!$a) return null;
+        $a['sex'] = ($a['sex'] ?? null) === null ? null : (int)$a['sex'];
+        return $a + ['src' => 'local', 'club_name' => ''];
     }
-    return null;
+    $r = $src === 'sql' ? sql_licence_lookup($lic) : api_licence_lookup($lic);
+    $GLOBALS['lic_error'] = $r['error'];
+    if (!$r['found'] || !$r['data']) return null;
+    $d = $r['data'];
+    return ['license' => $lic, 'lastname' => $d['last'], 'firstname' => $d['first'], 'club_code' => $d['club_code'], 'club_name' => $d['club'],
+            'sex' => $d['sex'] ?? null, 'classes' => (string)($d['classes'] ?? ''), 'src' => $src];
 }
 
 // Vereinsvergleich: Groß-/Kleinschreibung, Akzente und Leerzeichen werden ignoriert
@@ -1309,24 +1532,30 @@ function club_matches(array $a, array $f): bool {
     return !$c || norm_name($f['club']) === norm_name($c['name']);
 }
 // Bei der Anmeldung: Lizenz (Name UND Verein) prüfen bzw. aus der Schützenliste ergänzen. Rückgabe: Fehlertext oder null.
-function athlete_check(array &$f, bool $api = true): ?string {
+function athlete_check(array &$f): ?string {
     $f['lic_check'] = '';
-    if (!($api ? athletes_available() : athletes_loaded())) return null;
+    if (!athletes_available()) return null;
     $a = null;
     if ($f['license'] !== '') {
-        $a = athlete_find($f['license'], $api);
+        $a = athlete_find($f['license']);
         if (!$a) { $f['lic_check'] = 'unbekannt'; return null; }
         if ($a['lastname'] !== '' && !same_person($a, $f['lastname'], $f['firstname'])) return t('Die Lizenznummer gehört zu einer anderen Person. Bitte Lizenznummer sowie Vor- und Nachname prüfen.');
         $f['lic_check'] = 'ok';
         if (($a['sex'] ?? null) !== null && isset($f['sex']) && (int)$f['sex'] !== (int)$a['sex']) { $f['lic_check'] = 'geschlecht'; return t('Das Geschlecht passt nicht zur Lizenznummer. Bitte die Angabe prüfen.'); }
-        if (!club_matches($a, $f)) { $f['lic_check'] = 'verein'; return t('Der Verein passt nicht zur Lizenznummer. Bitte den Verein prüfen.'); }
+        if (!club_matches($a, $f)) $f['lic_check'] = 'verein';   // Vereinswechsel erlaubt, im Backend markiert
     } else {
-        if (!athletes_loaded()) return null;
+        if (lic_source() !== 'local') return null;          // Zuordnung über den Namen nur mit Stammdaten
         $m = athletes_by_name($f['lastname'], $f['firstname']);
         if (isset($f['sex'])) $m = array_values(array_filter($m, fn($x) => ($x['sex'] ?? null) === null || (int)$x['sex'] === (int)$f['sex']));
         if (count($m) !== 1) return null;
         if ($f['club_code'] !== '' && $m[0]['club_code'] !== '' && !club_matches($m[0], $f)) return null;
         $a = $m[0]; $f['license'] = $a['license']; $f['lic_check'] = 'auto';
+    }
+    $sex = ($a['sex'] ?? null) !== null ? (int)$a['sex'] : (isset($f['sex']) ? (int)$f['sex'] : null);
+    $allowed = allowed_classes((string)($a['classes'] ?? ''), $sex);
+    if ($allowed && ($f['class'] ?? '') !== '' && mb_strtoupper($f['class']) !== GUEST_CLASS && !in_array(mb_strtoupper($f['class']), $allowed, true)) {
+        $f['lic_check'] = 'klasse';
+        return t('Diese Altersklasse ist für diese Lizenz nicht erlaubt. Erlaubt: %s', implode(', ', $allowed));
     }
     if ($f['club'] === '' && $f['club_code'] === '' && $a['club_code'] !== '' && ($c = club_by_code($a['club_code']))) { $f['club_code'] = $c['code']; $f['club'] = $c['name']; }
     return null;
@@ -1336,48 +1565,53 @@ function athlete_check(array &$f, bool $api = true): ?string {
 // Ist gar keine Lizenzquelle eingerichtet, wird nichts blockiert / if no licence source is set up nothing is blocked.
 function licence_required_error(array $ev, array $f): ?string {
     if (!empty($ev['allow_nolic']) || !athletes_available()) return null;
-    if (in_array($f['lic_check'] ?? '', ['ok', 'auto'], true)) return null;
+    if (in_array($f['lic_check'] ?? '', ['ok', 'auto', 'verein'], true)) return null;
     return t('%s kann keiner Lizenz zugeordnet werden, bitte wenden Sie sich an die Organisationsleitung.', trim($f['firstname'] . ' ' . $f['lastname']));
 }
 // Für das automatische Ausfüllen in der Anmeldemaske (nur Name und Verein)
 function athlete_lookup(string $lic): ?array {
     $a = athlete_find($lic); if (!$a) return null;
     $c = club_by_code((string)$a['club_code']);
-    return ['first' => $a['firstname'], 'last' => $a['lastname'], 'sex' => $a['sex'] ?? null, 'club_code' => $c ? $a['club_code'] : '', 'club' => $c['name'] ?? (string)($a['club_name'] ?? '')];
+    return ['classes' => allowed_classes((string)($a['classes'] ?? ''), isset($a['sex']) ? (int)$a['sex'] : null), 'first' => $a['firstname'], 'last' => $a['lastname'], 'sex' => $a['sex'] ?? null, 'club_code' => $c ? $a['club_code'] : '', 'club' => $c['name'] ?? (string)($a['club_name'] ?? '')];
 }
 // Backend: Schützenabgleich für alle Anmeldungen eines Turniers (nur wenn eine Schützenliste eingespielt ist)
 function athlete_sync_event(int $eid): string {
-    if (!athletes_loaded()) return t('Keine Schützenliste eingespielt.');
-    $ev = q("SELECT * FROM reg_events WHERE id=?", [$eid])->fetch(); $cnt = ['ok' => 0, 'auto' => 0, 'unbekannt' => 0, 'abweichend' => 0, 'verein' => 0, 'geschlecht' => 0, 'frei' => 0, '' => 0];
+    if (!athletes_available()) return t('Keine Lizenzquelle eingerichtet.');
+    @set_time_limit(300); $failed = 0;
+    $ev = q("SELECT * FROM reg_events WHERE id=?", [$eid])->fetch(); $cnt = ['ok' => 0, 'auto' => 0, 'unbekannt' => 0, 'abweichend' => 0, 'verein' => 0, 'geschlecht' => 0, 'klasse' => 0, 'frei' => 0, '' => 0];
     foreach (q("SELECT * FROM reg_entries WHERE event_id=?", [$eid])->fetchAll() as $r) {
         if (in_array($r['lic_check'], ['frei', 'ausland'], true)) { $cnt['frei']++; continue; }                    // lizenzfreie Teilnehmer nicht anfassen
-        $f = ['license' => $r['license'], 'lastname' => $r['lastname'], 'firstname' => $r['firstname'], 'club' => $r['club'], 'club_code' => $r['club_code'], 'sex' => (int)$r['sex']];
-        $a = $f['license'] !== '' ? athlete_by_license($f['license']) : null;
-        if ($f['license'] !== '' && $a && !same_person($a, $f['lastname'], $f['firstname'])) $f['lic_check'] = 'abweichend';
-        else athlete_check($f, false);
+        $f = ['license' => $r['license'], 'lastname' => $r['lastname'], 'firstname' => $r['firstname'], 'club' => $r['club'], 'club_code' => $r['club_code'], 'sex' => (int)$r['sex'], 'class' => $r['class']];
+        $a = $f['license'] !== '' ? athlete_find($f['license']) : null;
+        if ($f['license'] !== '' && !$a && $GLOBALS['lic_error'] !== '') { $failed++; continue; }   // Quelle nicht erreichbar: Status behalten
+        if ($a && $a['lastname'] !== '' && !same_person($a, $f['lastname'], $f['firstname'])) $f['lic_check'] = 'abweichend';
+        else athlete_check($f);
         $cnt[$f['lic_check']]++;
         if ($f['lic_check'] !== $r['lic_check'] || $f['license'] !== $r['license'] || $f['club_code'] !== $r['club_code']) {
+            $before = $ev ? entry_snapshot($ev, (int)$r['id']) : null;
             q("UPDATE reg_entries SET license=?,club=?,club_code=?,lic_check=? WHERE id=?", [$f['license'], $f['club'], $f['club_code'], $f['lic_check'], $r['id']]);
             if ($r['en_id'] && $ev) { try { ianseo_update((int)$ev['to_id'], q("SELECT * FROM reg_entries WHERE id=?", [$r['id']])->fetch()); } catch (Throwable $x) {} }
+            if ($before) notify_change($ev, (int)$r['id'], $before);
         }
     }
-    return t('Abgleich fertig: %d geprüft, %d Lizenz automatisch zugeordnet, %d Lizenz nicht in Liste, %d Name abweicht, %d Verein abweicht, %d Geschlecht abweicht, %d lizenzfrei/Ausland.', $cnt['ok'], $cnt['auto'], $cnt['unbekannt'], $cnt['abweichend'], $cnt['verein'], $cnt['geschlecht'], $cnt['frei']);
+    return ($failed ? t('%d nicht geprüft (Lizenzquelle nicht erreichbar), bitte später wiederholen.', $failed) . ' ' : '') . t('Abgleich fertig: %d geprüft, %d Lizenz automatisch zugeordnet, %d Lizenz nicht in Liste, %d Name abweicht, %d Verein abweicht, %d Geschlecht abweicht, %d lizenzfrei/Ausland.', $cnt['ok'], $cnt['auto'], $cnt['unbekannt'], $cnt['abweichend'], $cnt['verein'], $cnt['geschlecht'], $cnt['frei']) . ($cnt['klasse'] ? ' ' . t('%d Altersklasse nicht erlaubt.', $cnt['klasse']) : '');
 }
 // Verein der Anmeldung durch den Verein der Schützenliste ersetzen (nur nach Bestätigung im Backend), ianseo wird mit aktualisiert.
 // Rückgabe: true, wenn etwas geändert wurde.
 // Replace the club of a registration with the one from the athlete list (back office, after confirmation), ianseo is updated too.
 // Returns: true if something changed.
 function entry_take_club(array $r): bool {
-    $athlete = $r['license'] !== '' ? athlete_by_license((string)$r['license']) : null;
+    $athlete = $r['license'] !== '' ? athlete_find((string)$r['license']) : null;
     $club = $athlete ? club_by_code((string)$athlete['club_code']) : null;
     if (!$athlete || !$club || (string)$r['club_code'] === (string)$club['code']) return false;
     $f = [
         'license' => $r['license'], 'lastname' => $r['lastname'], 'firstname' => $r['firstname'],
-        'club' => $club['name'], 'club_code' => $club['code'], 'sex' => (int)$r['sex'],
+        'club' => $club['name'], 'club_code' => $club['code'], 'sex' => (int)$r['sex'], 'class' => $r['class'],
     ];
-    athlete_check($f, false);
-    q("UPDATE reg_entries SET club=?,club_code=?,lic_check=? WHERE id=?", [$f['club'], $f['club_code'], $f['lic_check'], $r['id']]);
+    athlete_check($f);
     $ev = q("SELECT * FROM reg_events WHERE id=?", [$r['event_id']])->fetch();
+    $before = $ev ? entry_snapshot($ev, (int)$r['id']) : null;
+    q("UPDATE reg_entries SET club=?,club_code=?,lic_check=? WHERE id=?", [$f['club'], $f['club_code'], $f['lic_check'], $r['id']]);
     if ($r['en_id'] && $ev) {
         try {
             $fresh = q("SELECT * FROM reg_entries WHERE id=?", [$r['id']])->fetch();
@@ -1386,11 +1620,12 @@ function entry_take_club(array $r): bool {
             error_log('[anmeldung] ianseo Verein: ' . $x->getMessage());
         }
     }
+    if ($before) notify_change($ev, (int)$r['id'], $before);
     log_event('verein_uebernommen', (int)$r['event_id'], (int)$r['id'], $r['lastname'] . ' ' . $r['firstname'] . ': ' . $r['club'] . ' -> ' . $club['name']);
     return true;
 }
 function lic_tag(string $s): string {
-    $m = ['ok' => ['paid', t('geprüft')], 'auto' => ['', t('automatisch zugeordnet')], 'unbekannt' => ['open', t('nicht in Schützenliste')], 'abweichend' => ['open', t('Name weicht ab')], 'verein' => ['open', t('Verein weicht ab')], 'geschlecht' => ['open', t('Geschlecht weicht ab')], 'frei' => ['', t('lizenzfrei')], 'ausland' => ['', t('Ausland')]];
+    $m = ['ok' => ['paid', t('geprüft')], 'auto' => ['', t('automatisch zugeordnet')], 'unbekannt' => ['open', t('nicht in Schützenliste')], 'abweichend' => ['open', t('Name weicht ab')], 'verein' => ['open', t('Verein weicht ab')], 'geschlecht' => ['open', t('Geschlecht weicht ab')], 'klasse' => ['open', t('Altersklasse nicht erlaubt')], 'frei' => ['', t('lizenzfrei')], 'ausland' => ['', t('Ausland')]];
     return isset($m[$s]) ? ' <span class="tag ' . $m[$s][0] . '">' . $m[$s][1] . '</span>' : '';
 }
 
@@ -1409,7 +1644,14 @@ function entry_filter_params(array $g): array {
         'z' => in_array($z, ['1', '0'], true) ? $z : '',
         'st' => in_array($st, ['Starter', 'Warteliste'], true) ? $st : '',
         'nw' => in_array($nw, ['1', '0'], true) ? $nw : '',
+        'lc' => isset(lic_filter_options()[(string)($g['lc'] ?? '')]) ? (string)$g['lc'] : '',
     ];
+}
+// Auswahl für den Filter "Lizenz" / options of the licence filter
+function lic_filter_options(): array {
+    return ['ok' => t('geprüft'), 'auto' => t('automatisch zugeordnet'), 'unbekannt' => t('nicht in Schützenliste'), 'abweichend' => t('Name weicht ab'),
+        'verein' => t('Verein weicht ab'), 'geschlecht' => t('Geschlecht weicht ab'), 'klasse' => t('Altersklasse nicht erlaubt'), 'frei' => t('lizenzfrei'),
+        'ausland' => t('Ausland'), 'leer' => t('ohne Lizenznummer')];
 }
 // Filter als URL-Query, leere Werte weglassen / filters as URL query, empty values skipped
 function entry_filter_query(array $f): string {
@@ -1446,6 +1688,9 @@ function filter_entries(array $ev, array $rows, array $f): array {
         if (($f['z'] ?? '') !== '' && (int)$r['paid'] !== (int)$f['z']) continue;
         if (($f['st'] ?? '') !== '' && ($status[$r['id']] ?? '') !== $f['st']) continue;
         if (($f['nw'] ?? '') !== '' && (int)($r['qual_ok'] ?? 0) !== (int)$f['nw']) continue;
+        $lc = (string)($f['lc'] ?? '');
+        if ($lc === 'leer') { if ((string)$r['license'] !== '') continue; }
+        elseif ($lc !== '' && (string)$r['lic_check'] !== $lc) continue;
         if ($terms) {
             $name = $r['firstname'] . ' ' . $r['lastname'] . ' ' . $r['lastname'] . ' ' . $r['firstname'];
             $ref = ref_code((int)$ev['id'], (int)$r['id']);
@@ -1542,4 +1787,4 @@ function send_mass(array $ev, array $entries, array $tpl, ?string $replyTo, bool
     return [$sent, $errors];
 }
 
-if (!defined('INSTALLING')) { ensure_schema(); auto_open_events(); }
+if (!defined('INSTALLING')) { app_db_migrate(); ensure_schema(); auto_open_events(); }

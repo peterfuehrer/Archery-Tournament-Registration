@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.12.17-3 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – RevStand 20261225-v9 */
 // Ergebnisliste als ODS-Tabelle: Daten direkt aus ianseo, Datei ohne Zusatzbibliothek (nur ZipArchive).
 // Result list as ODS spreadsheet: data straight from ianseo, file built without extra libraries (ZipArchive only).
 declare(strict_types=1);
@@ -23,7 +23,7 @@ function res_title(array $opt, string $div, string $cls): string {
 // Gibt es die Spalte EnCountry2 (Bundesland)? / is there an EnCountry2 column (state)?
 function res_has_state(): bool {
     static $has = null;
-    if ($has === null) $has = (bool)q("SHOW COLUMNS FROM Entries LIKE 'EnCountry2'")->fetch();
+    if ($has === null) $has = (bool)iq("SHOW COLUMNS FROM Entries LIKE 'EnCountry2'")->fetch();
     return $has;
 }
 
@@ -60,7 +60,7 @@ function res_rows(int $to): array {
          . " LEFT JOIN Countries c ON c.CoId = e.EnCountry"
          . ($st ? " LEFT JOIN Countries s ON s.CoId = e.EnCountry2" : "")
          . " WHERE e.EnTournament = ? AND e.EnAthlete = 1 AND q.QuScore > 0";
-    return q($sql, [$to])->fetchAll();
+    return iq($sql, [$to])->fetchAll();
 }
 
 // Zeilen je Altersklasse und Bogenklasse gruppieren und ordnen
@@ -176,7 +176,7 @@ function res_dists(array $list): int {
 // ---- Finals und Mannschaften direkt aus ianseo / finals and teams straight from ianseo ----------
 
 function res_rows_q(string $sql, array $p): array {
-    try { return q($sql, $p)->fetchAll(); } catch (Throwable $x) { return []; }
+    try { return iq($sql, $p)->fetchAll(); } catch (Throwable $x) { return []; }
 }
 
 // Bewerbe: Einzel (0) oder Mannschaft inkl. Mixed Team (1) / events: individual (0) or team incl. mixed team (1)
@@ -458,7 +458,7 @@ function res_sheet_teamq(array $groups, array $lab): array {
 function res_labels(int $to): array {
     $g = ''; $x = '';
     try {
-        $r = q("SELECT ToGolds, ToXNine FROM Tournament WHERE ToId = ?", [$to])->fetch();
+        $r = iq("SELECT ToGolds, ToXNine FROM Tournament WHERE ToId = ?", [$to])->fetch();
         if ($r) { $g = trim((string)$r['ToGolds']); $x = trim((string)$r['ToXNine']); }
     } catch (Throwable $e) {}
     if ($g === '' && $x === '') $x = 'X';
@@ -488,9 +488,9 @@ function res_team_note(int $to): string {
     if (!res_has_state()) return 'Mannschaften nicht auswertbar: In ianseo fehlt das Feld EnCountry2 (zweites Land).';
     try {
         $base = "FROM Entries e JOIN Countries s ON s.CoId = e.EnCountry2 WHERE e.EnTournament = ? AND s.CoCode REGEXP '^M[0-9]+$'";
-        $all = (int)q("SELECT COUNT(*) " . $base, [$to])->fetchColumn();
+        $all = (int)iq("SELECT COUNT(*) " . $base, [$to])->fetchColumn();
         if ($all === 0) return '';
-        $sc = (int)q("SELECT COUNT(*) " . $base . " AND EXISTS (SELECT 1 FROM Qualifications z WHERE z.QuId = e.EnId AND z.QuScore > 0)", [$to])->fetchColumn();
+        $sc = (int)iq("SELECT COUNT(*) " . $base . " AND EXISTS (SELECT 1 FROM Qualifications z WHERE z.QuId = e.EnId AND z.QuScore > 0)", [$to])->fetchColumn();
         return $sc === 0 ? 'Mannschaften angemeldet (' . $all . ' Schützen), aber noch ohne Ergebnis in ianseo.' : '';
     } catch (Throwable $e) { return ''; }
 }

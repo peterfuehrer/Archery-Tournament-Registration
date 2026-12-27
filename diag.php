@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – Version 2026.12.17-3 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – RevStand 20261225-v9 */
 // Diagnose für Administratoren: prüft Dateistand, Datenbank und ruft admin.php?p=master selbst auf.
 require __DIR__ . '/lib.php';
 if (role() !== 'admin') { http_response_code(403); exit('Nur für Administratoren (bitte zuerst im Backend anmelden).'); }
@@ -11,6 +11,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $rows = [];
 $add = function (string $k, string $v, ?bool $ok = null) use (&$rows) { $rows[] = [$k, $v, $ok]; };
 $add('Version lib.php', APP_VERSION);
+$add('Datenbank der Plattform', app_db_separate() ? 'eigene Datenbank (db_app)' : 'gemeinsam mit ianseo');
 $add('PHP', PHP_VERSION . ' (' . PHP_SAPI . '), memory_limit ' . ini_get('memory_limit') . ', display_errors=' . ini_get('display_errors'));
 $add('error_log', (string)(ini_get('error_log') ?: 'Standard des Servers'));
 $add('OPcache', (function_exists('opcache_get_status') && ($st = @opcache_get_status(false))) ? 'aktiv, validate_timestamps=' . ini_get('opcache.validate_timestamps') . ', revalidate_freq=' . ini_get('opcache.revalidate_freq') : 'nicht aktiv');
@@ -42,12 +43,14 @@ try {
 // Selbsttest: admin.php?p=master mit der eigenen Sitzung abrufen
 $sid = session_id(); $sn = session_name(); session_write_close();
 $url = (!empty($_SERVER['HTTPS']) ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . rtrim(dirname((string)$_SERVER['SCRIPT_NAME']), '/') . '/admin.php?p=master';
-$ctx = stream_context_create(['http' => ['header' => "Cookie: $sn=$sid\r\n", 'timeout' => 10, 'ignore_errors' => true], 'ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
+$ctx = stream_context_create(['http' => ['header' => "Cookie: cookie_consent=1; $sn=$sid\r\n", 'timeout' => 10, 'ignore_errors' => true], 'ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
 $body = @file_get_contents($url, false, $ctx);
 if ($body === false) $add('Selbsttest admin.php?p=master', 'nicht möglich (allow_url_fopen oder Selbstaufruf gesperrt)', null);
 else {
+    $status = '?';                                  // letzte Statuszeile = Antwort nach Weiterleitungen (.htaccess: admin.php -> admin)
+    foreach ($http_response_header ?? [] as $h) if (preg_match('~^HTTP/\S+\s+\d+~', $h)) $status = $h;
     $main = preg_match('~<main[^>]*>(.*?)</main>~s', $body, $mm) ? trim(strip_tags($mm[1])) : '(kein <main> gefunden)';
-    $add('Selbsttest admin.php?p=master', ($http_response_header[0] ?? '?') . ' · Seite ' . strlen($body) . ' Byte · Inhalt: ' . (str_contains($body, 'Stammdaten: Schützen und Vereine') ? 'Überschrift vorhanden' : 'Überschrift FEHLT') . ' · Textauszug: „' . mb_substr($main, 0, 160) . '“', str_contains($body, 'Stammdaten: Schützen und Vereine'));
+    $add('Selbsttest admin.php?p=master', $status . ' · Seite ' . strlen($body) . ' Byte · Inhalt: ' . (str_contains($body, 'Stammdaten: Schützen und Vereine') ? 'Überschrift vorhanden' : 'Überschrift FEHLT') . ' · Textauszug: „' . mb_substr($main, 0, 160) . '“', str_contains($body, 'Stammdaten: Schützen und Vereine'));
 }
 @session_start();
 page_head('Diagnose', '<a class="navl" href="admin.php">Zum Backend</a>');
