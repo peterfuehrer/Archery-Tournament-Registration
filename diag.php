@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – RevStand 20261225-v9 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – MIT-Lizenz, siehe LICENSE – RevStand 20270102-v10.3 */
 // Diagnose für Administratoren: prüft Dateistand, Datenbank und ruft admin.php?p=master selbst auf.
 require __DIR__ . '/lib.php';
 if (role() !== 'admin') { http_response_code(403); exit('Nur für Administratoren (bitte zuerst im Backend anmelden).'); }
@@ -18,7 +18,7 @@ $add('OPcache', (function_exists('opcache_get_status') && ($st = @opcache_get_st
 foreach (['admin.php', 'lib.php', 'index.php', 'style.css', 'lang_en.php'] as $f) {
     $p = __DIR__ . '/' . $f;
     $c = is_file($p) ? (string)file_get_contents($p) : '';
-    $extra = $f === 'admin.php' ? ', Stammdaten-Block: ' . (str_contains($c, "p === 'master'") ? 'JA' : 'NEIN') . ', ADMIN_VERSION: ' . (preg_match("/ADMIN_VERSION = '([^']+)'/", $c, $m) ? $m[1] : 'fehlt') : '';
+    $extra = $f === 'admin.php' ? ', Stammdaten-Block: ' . (str_contains($c, "p === 'master'") ? 'JA' : 'NEIN') . ', ADMIN_VERSION: ' . (preg_match("/ADMIN_VERSION = '20270102-v10.3']+)'/", $c, $m) ? $m[1] : 'fehlt') : '';
     $add('Datei ' . $f, is_file($p) ? filesize($p) . ' Byte, ' . date('d.m.Y H:i', (int)filemtime($p)) . $extra : 'FEHLT', is_file($p) && ($f !== 'admin.php' || str_contains($c, "p === 'master'")));
 }
 $cf = config_file();

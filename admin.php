@@ -1,6 +1,6 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – RevStand 20261225-v9.5 */
-const ADMIN_VERSION = '20261225-v9.5';
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – MIT-Lizenz, siehe LICENSE – RevStand 20270102-v10.8 */
+const ADMIN_VERSION = '20270102-v10.8';
 require __DIR__ . '/lib.php';
 if (!COOKIES_OK) need_cookies();
 $p = (string)($_GET['p'] ?? 'events');
@@ -95,6 +95,10 @@ register_shutdown_function(function () {            // fatale PHP-Fehler für Ad
         echo ('<div class="msg err"><strong>' . t('PHP-Fehler:') . '</strong> ') . htmlspecialchars($e['message']) . ' (' . htmlspecialchars(basename($e['file'])) . ':' . (int)$e['line'] . ')</div>';
 });
 
+// Organisationsleitung setzen: Administration, oder die Auswertung bei selbst angelegten Turnieren
+function can_set_owner(array $ev): bool {
+    return is_admin() || (role() === 'auswerter' && (int)($ev['created_by'] ?? $ev['owner_id']) === uid());
+}
 function get_event(int $id): array { return q("SELECT * FROM reg_events WHERE id=?", [$id])->fetch() ?: exit(t('Turnier nicht gefunden')); }
 function statuses(int $eid): array {
     $st = [];
@@ -179,6 +183,23 @@ function stats_data(array $ev, array $f): array {
 
 // Zuweisung (Auswertung oder Turnierorganisation) speichern, höchstens 3 Personen je Turnier
 // Save an assignment (evaluation or tournament organisation), at most 3 people per tournament
+// Sonderangaben je Feld und Wert zählen, Beträge summieren / count extra fields, sum amounts
+function extra_stats(array $ev, array $rows): array {
+    $fields = []; $sum = ['all' => 0.0, 'paid' => 0.0, 'open' => 0.0];
+    foreach (extra_defs($ev) as [$label, $opts]) $fields[$label] = array_fill_keys($opts, ['n' => 0, 'paid' => 0]);
+    foreach ($rows as $r) {
+        $a = entry_amount($ev, $r); $sum['all'] += $a; $sum[$r['paid'] ? 'paid' : 'open'] += $a;
+        if (!extra_counts($r)) continue;
+        $vals = extra_vals($r);
+        foreach (array_keys($fields) as $label) {
+            $v = (string)($vals[$label] ?? ''); if ($v === '') $v = '–';
+            $fields[$label][$v] ??= ['n' => 0, 'paid' => 0];
+            $fields[$label][$v]['n']++; if ($r['paid']) $fields[$label][$v]['paid']++;
+        }
+    }
+    return [$fields, $sum];
+}
+
 function save_assignment(int $eventId, string $table, string $role, string $field, string $label): void {
     $ids = array_values(array_unique(array_filter(array_map('intval', (array)($_POST[$field] ?? [])))));
     if (count($ids) > 3) {
@@ -215,6 +236,29 @@ function assignment_box(array $ev, string $title, string $info, string $role, st
     return $h . '</div>';
 }
 
+// Nachweis als HTML: selbst eingegebene Angaben fett, aus den Teilnahmen erkannte normal
+// Evidence as HTML: manually entered values bold, values found in the results list normal
+function qual_html(array $r): string {
+    $type = (int)($r['qtype'] ?? 0);
+    if ($type < 1) return '';
+    $rows = (string)$r['license'] !== '' ? q("SELECT tname,tdate FROM reg_results WHERE license=?", [trim((string)$r['license'])])->fetchAll() : [];
+    $norm = fn($v) => mb_strtolower(trim((string)$v));
+    $bold = fn(string $v, bool $auto) => $auto ? '<span style="font-weight:400;color:#1f7a4d">' . e($v) . '</span>' : '<strong style="font-weight:700;color:#000">' . e($v) . '</strong>';
+    if ($type === 1) {
+        $known = [];
+        foreach ($rows as $x) $known[$norm(mb_substr($x['tname'], 0, 135) . ' (' . fmt_date($x['tdate']) . ')')] = true;
+        $out = [];
+        foreach ([$r['q1'], $r['q2'], $r['q3']] as $v) if ((string)$v !== '') $out[] = $bold((string)$v, isset($known[$norm($v)]));
+        return '3 Turniere: ' . implode('; ', $out);
+    }
+    if ($type === 2) {
+        $auto = false;
+        foreach ($rows as $x) if (substr((string)$x['tdate'], 0, 4) === (string)$r['qy'] && $norm(mb_substr($x['tname'], 0, 150)) === $norm($r['qe'])) $auto = true;
+        return $bold('ÖM/ÖSTM ' . $r['qy'] . ': ' . $r['qe'], $auto);
+    }
+    return (string)$r['qe'] !== '' ? 'Ausnahme/Sonderregelung: ' . $bold((string)$r['qe'], false) : e(qual_text($r));
+}
+
 // ---- Aktionen ---------------------------------------------------------------
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     post_guard();
@@ -226,14 +270,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!can_create_event()) deny();
             $t = iq("SELECT ToId,ToName FROM Tournament WHERE ToId=?", [(int)($_POST['to_id'] ?? 0)])->fetch();
             if ($t) {
-                q("INSERT INTO reg_events (to_id,title,kind,owner_id) VALUES (?,?,?,?)", [$t['ToId'], $t['ToName'], norm_kind($_POST['kind'] ?? ''), uid()]);
+                q("INSERT INTO reg_events (to_id,title,kind,owner_id,created_by) VALUES (?,?,?,?,?)", [$t['ToId'], $t['ToName'], norm_kind($_POST['kind'] ?? ''), uid(), uid()]);
                 go('admin.php?p=event&id=' . db()->lastInsertId());
             }
             go('admin.php');
         case 'save_event':
             $ev = get_event($id); if (!can_event($ev)) deny();
             $owner = $ev['owner_id'];
-            if (is_admin() && isset($_POST['owner_id'])) $owner = (int)$_POST['owner_id'] > 0 ? (int)$_POST['owner_id'] : null;   // „–“ = keine
+            if (can_set_owner($ev) && isset($_POST['owner_id'])) $owner = (int)$_POST['owner_id'] > 0 ? (int)$_POST['owner_id'] : null;   // „–“ = keine
             $tpl = [];                                                              // E-Mail-Texte je Turnier
             foreach (['reg', 'ok'] as $k) foreach (['de', 'en'] as $l) {
                 $ts = trim((string)($_POST['tpl'][$k][$l]['s'] ?? '')); $tb = trim((string)($_POST['tpl'][$k][$l]['b'] ?? ''));
@@ -283,10 +327,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             foreach (array_slice((array)($_POST['xf'] ?? []), 0, 10) as $x) {
                 $label = trim(str_replace([':', "\r", "\n"], ' ', (string)($x['l'] ?? '')));
                 if ($label === '') continue;
+                $x['o'] = preg_replace('/(=\s*\d+),(\d{1,2})(?!\d)/', '$1.$2', (string)($x['o'] ?? ''));   // Dezimalkomma im Preis
                 $opts = array_filter(array_map('trim', explode(',', str_replace(['|', "\r", "\n"], ' ', (string)($x['o'] ?? '')))), fn($o) => $o !== '');
-                $xl[] = $label . ($opts ? ': ' . implode(' | ', $opts) : '') . (!empty($x['p']) ? ' *' : '');
+                $fp = fee_num($x['f'] ?? '');
+                $xl[] = (!empty($x['d']) && $xl ? '>' : '') . ltrim($label, '> ') . ($opts ? ': ' . implode(' | ', $opts) : ($fp !== null ? ': =' . number_format($fp, 2, '.', '') : '')) . (!empty($x['p']) ? ' *' : '');
             }
             q("UPDATE reg_events SET extra_fields=? WHERE id=?", [implode("\n", $xl), $id]);
+            $fc = [];
+            foreach ((array)($_POST['fee_cls'] ?? []) as $k => $v) if (($n = fee_num($v)) !== null) $fc[$k] = $n;
+            q("UPDATE reg_events SET fee_class=? WHERE id=?", [$fc ? json_encode($fc) : null, $id]);
             // Weitere Dokumente (bis 4, mit Namen) / further documents (up to 4, with names)
             $oldDocs = extra_docs($ev); $newDocs = [];
             for ($i = 1; $i <= 4; $i++) {
@@ -314,6 +363,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (q("SELECT 1 FROM reg_users WHERE id=? AND role IN ('kassier','admin')", [$k])->fetch()) q("INSERT IGNORE INTO reg_event_users (event_id,user_id) VALUES (?,?)", [$id, $k]);
             // Auswertung und Turnierorganisation zuweisen / assign evaluation and tournament organisation staff
             if (can_event($ev)) {
+                if (role() === 'auswerter' && (int)$owner !== uid()) $_POST['auswerter'] = array_merge([uid()], (array)($_POST['auswerter'] ?? []));
                 save_assignment($id, 'reg_event_scorers', 'auswerter', 'auswerter', t('Auswertung'));
                 save_assignment($id, 'reg_event_orga', 'turnierorga', 'turnierorga', t('Turnierorganisation'));
             }
@@ -337,6 +387,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $ev = get_event($id); if (!can_event($ev)) deny();
             log_event('turnier_geloescht', null, null, $ev['title']);
             delete_upload($ev['doc']); delete_upload($ev['logo']);
+            q("DELETE FROM reg_settings WHERE k=?", ['mail_event_' . $id]);
             foreach (extra_docs($ev) as $xd) delete_upload($xd['f']);
             q("DELETE FROM reg_entries WHERE event_id=?", [$id]); q("DELETE FROM reg_sessions WHERE event_id=?", [$id]);
             q("DELETE FROM reg_event_users WHERE event_id=?", [$id]); q("DELETE FROM reg_event_scorers WHERE event_id=?", [$id]); q("DELETE FROM reg_event_orga WHERE event_id=?", [$id]); q("DELETE FROM reg_events WHERE id=?", [$id]);
@@ -361,6 +412,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             log_event($ok ? 'nachweis_ok' : 'nachweis_zurueck', (int)$ev['id'], $id, $text);
             $report(sync_event((int)$ev['id']));
             go(back_entries($ev));
+        case 'lic_ok':
+            // Lizenz bestätigen bzw. zurückhalten / confirm or hold back the licence
+            $en = $entry($id); $ev = get_event((int)$en['event_id']); if (!can_cash($ev)) deny();
+            $ok = (int)($_POST['v'] ?? 0) ? 1 : 0;
+            q("UPDATE reg_entries SET lic_ok=?, lic_ok_at=?, lic_ok_by=? WHERE id=?",
+              [$ok, $ok ? date('Y-m-d H:i:s') : null, $ok ? mb_substr((string)($_SESSION['un'] ?? ''), 0, 80) : LIC_REVOKED, $id]);
+            log_event($ok ? 'lizenz_ok' : 'lizenz_zurueck', (int)$ev['id'], $id, $en['lastname'] . ' ' . $en['firstname'] . ' – ' . $en['license'] . ' (' . $en['lic_check'] . ')');
+            // ÖM/ÖSTM: automatisch gefundenen Nachweis gleich mitbestätigen (händische Eingaben bleiben zu prüfen)
+            if ($ok && $ev['kind'] === 'oem' && can_verify($ev) && !$en['qual_ok'] && $en['qual_ok_by'] !== QUAL_REVOKED && $en['license'] !== '') {
+                $r = qual_lookup((string)$en['license'], $ev, (string)$en['division']);
+                if ($r['ok']) {
+                    $d = $r['data'];
+                    q("UPDATE reg_entries SET qtype=?,q1=?,q2=?,q3=?,qy=?,qe=?,qual_ok=1,qual_ok_at=?,qual_ok_by=? WHERE id=?",
+                      [$d['qtype'], $d['q1'], $d['q2'], $d['q3'], $d['qy'], $d['qe'], date('Y-m-d H:i:s'), QUAL_AUTO_BY, $id]);
+                    log_event('nachweis_ok', (int)$ev['id'], $id, $en['lastname'] . ' ' . $en['firstname'] . ' – ' . qual_text($d), QUAL_AUTO_BY);
+                }
+            }
+            $report(sync_event((int)$ev['id'])); go(back_entries($ev));
         case 'qual_auto':
             // Offene Nachweise erneut gegen die Teilnahmen prüfen / re-check open evidence against the results list
             $ev = get_event($id);
@@ -452,8 +521,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             q("UPDATE reg_entries SET firstname=?,lastname=?,sex=?,dob=?,club=?,license=?,email=?,division=?,class=?,qtype=?,q1=?,q2=?,q3=?,qy=?,qe=?,club_code=?,lic_check=?,country=?,qual_ok=?,qual_ok_at=?,qual_ok_by=?,wheelchair=? WHERE id=?",
               [$n('firstname'), $n('lastname'), (int)$n('sex'), $dob !== '' ? $dob : null, $n('club'), $n('license'), $n('email'), $n('division'), $n('class'),
                $qt, $n('q1'), $n('q2'), $n('q3'), $n('qy'), $n('qe'), $ccode, $lchk, $country, $qres ? 0 : (int)$en['qual_ok'], $qres ? null : $en['qual_ok_at'], $qres ? '' : (string)$en['qual_ok_by'], $wheel, $id]);
+            if ($n('license') !== (string)$en['license']) q("UPDATE reg_entries SET lic_ok=0, lic_ok_at=NULL, lic_ok_by='' WHERE id=?", [$id]);
             $skip = [];
             if (extra_defs($ev)) extra_save($id, array_merge(extra_vals($en), extra_read($ev, $_POST['extra'] ?? [], $skip)));
+            $now = q("SELECT * FROM reg_entries WHERE id=?", [$id])->fetch();
+            if ($now['class'] !== $en['class'] || extra_vals($now) != extra_vals($en))      // Betrag nur bei Änderung neu berechnen
+                amount_save($id, calc_amount($ev, $now['class'], extra_counts($now) ? extra_vals($now) : []));
+            foreach (['qtype' => 'Nachweis-Option', 'q1' => 'Turnier 1', 'q2' => 'Turnier 2', 'q3' => 'Turnier 3', 'qy' => 'ÖM/ÖSTM Jahr', 'qe' => 'ÖM/ÖSTM Turnier/Ausnahme', 'country' => 'Land'] as $k => $l) {
+                if ((string)($en[$k] ?? '') !== (string)($now[$k] ?? '') && !($k === 'qtype' && (int)$en[$k] === (int)$now[$k])) $chg[] = "$l: " . ($en[$k] ?: '–') . ' → ' . ($now[$k] ?: '–');
+            }
+            if (extra_text($en) !== extra_text($now)) $chg[] = 'Sonderangaben: ' . (extra_text($en) ?: '–') . ' → ' . (extra_text($now) ?: '–');
             log_event('bearbeitet', (int)$ev['id'], $id, $en['lastname'] . ' ' . $en['firstname'] . ($chg ? ' – ' . implode('; ', $chg) : ' – keine Änderung'));
             if ($err = notify_change($ev, $id, $before)) flash($err, 'err');
             if ($en['en_id']) {
@@ -570,6 +647,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($id === uid()) flash(t('Du kannst dich nicht selbst löschen.'), 'err');
             else { q("UPDATE reg_events SET owner_id=NULL WHERE owner_id=?", [$id]); q("DELETE FROM reg_event_users WHERE user_id=?", [$id]); q("DELETE FROM reg_event_scorers WHERE user_id=?", [$id]); q("DELETE FROM reg_event_orga WHERE user_id=?", [$id]); q("DELETE FROM reg_users WHERE id=?", [$id]); }
             go('admin.php?p=users');
+        case 'import_logos':
+            if (!is_admin()) deny();
+            try {
+                $up = $_FILES['zip'] ?? [];
+                if (($up['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file($up['tmp_name'])) throw new RuntimeException(t('Bitte eine ZIP-Datei auswählen.'));
+                flash(t('%d Logos importiert.', import_club_logos($up['tmp_name'])));
+            } catch (Throwable $x) { flash($x->getMessage(), 'err'); }
+            go('admin.php?p=master');
+        case 'import_clubs':
+            if (!is_admin()) deny();
+            try {
+                $up = $_FILES['csv'] ?? [];
+                if (($up['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file($up['tmp_name'])) throw new RuntimeException(t('Bitte eine CSV-Datei auswählen.'));
+                flash(t('%d Vereine importiert.', import_clubs($up['tmp_name'])));
+            } catch (Throwable $x) { flash($x->getMessage(), 'err'); }
+            go('admin.php?p=master');
         case 'import_master':
             if (!is_admin()) deny();
             try {
@@ -577,7 +670,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if (($up['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file($up['tmp_name'])) throw new RuntimeException(t('Bitte eine CSV-Datei auswählen (Upload-Fehler %s, ggf. Limit upload_max_filesize).', $up['error'] ?? '?'));
                 $rep = ($_POST['mode'] ?? '') === 'replace';
                 [$na, $nc] = import_master($up['tmp_name'], $rep);
-                flash(t('%d Schützen und %d Vereine importiert', $na, $nc) . ($rep ? (' ' . t('(bisherige Listen ersetzt).')) : (' ' . t('(ergänzt/aktualisiert).'))));
+                flash(t('%d Schützen importiert, %d Vereinsnummern fehlen in der Vereinsliste', $na, $nc) . ($rep ? (' ' . t('(Schützenliste ersetzt).')) : (' ' . t('(ergänzt/aktualisiert).'))));
             } catch (Throwable $x) { flash($x->getMessage(), 'err'); }
             go('admin.php?p=master');
         case 'import_entries':
@@ -668,6 +761,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         case 'athlete_sync':
             $ev = get_event($id); if (!can_cash($ev)) deny();
             $msg = athlete_sync_event($id); log_event('abgleich', $id, null, $msg); flash($msg);
+            [$gone, $gm] = remove_unlisted($ev);
+            if ($gone) flash(t('%d Starter nicht mehr in der Schützenliste: aus ianseo entfernt.', $gone));
+            $report($gm);
             [$qn, $qm] = qual_refresh($ev);
             if ($qn) flash(t('%d Nachweis(e) automatisch bestätigt.', $qn));
             $report($qm); go('admin.php?p=entries&id=' . $id);
@@ -736,8 +832,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $e = ['firstname' => 'Max', 'lastname' => 'Mustermann', 'club' => t('BC Beispiel'), 'license' => '12345', 'division' => 'R', 'class' => 'M'];
             $sx = q("SELECT * FROM reg_sessions WHERE event_id=? ORDER BY no LIMIT 1", [$id])->fetch() ?: ['name' => '', 'no' => 1];
             [$ms, $mb] = mail_render($ev, $kind, $lang, mail_vars($ev, $e, $sx, ref_code((int)$id, 1), $lang));
-            $err = send_mail($me['email'], '[Test] ' . $ms, $mb);
+            $err = send_mail($me['email'], '[Test] ' . $ms, $mb, null, (int)$id);
             flash($err ?? t('Testmail an %s gesendet.', $me['email']), $err === null ? 'ok' : 'err'); go('admin.php?p=event&id=' . $id);
+        case 'event_mail':
+            $ev = get_event($id); if (!can_event($ev)) deny();
+            $back = 'admin.php?p=event&id=' . $id;
+            if (isset($_POST['remove'])) { q("DELETE FROM reg_settings WHERE k=?", ['mail_event_' . $id]); flash(t('Eigener Mailserver entfernt. Es gilt wieder der zentrale Server.')); go($back); }
+            $g = fn(string $k) => str_replace(["\r", "\n"], '', trim((string)($_POST[$k] ?? '')));
+            $old = event_mail_cfg($id);
+            $cfg = ['host' => $g('s_host'), 'port' => (int)($g('s_port') ?: 587), 'secure' => $g('s_secure') === 'ssl' ? 'ssl' : 'tls', 'user' => $g('s_user'), 'from' => $g('m_from'), 'from_name' => mb_substr($g('m_from_name'), 0, 100)];
+            $pass = (string)($_POST['s_pass'] ?? '');
+            // Gespeichertes Passwort nie an einen anderen Server oder Benutzer weiterverwenden
+            if ($pass === '' && $old && $old['host'] === $cfg['host'] && $old['user'] === $cfg['user']) $pass = $old['pass'];
+            if (!preg_match('/^[A-Za-z0-9.-]+$/', $cfg['host']) || !in_array($cfg['port'], [25, 465, 587, 2525], true) || !filter_var($cfg['from'], FILTER_VALIDATE_EMAIL)) {
+                flash(t('Bitte Server, Port (25, 465, 587 oder 2525) und eine gültige Absender-Adresse eintragen.'), 'err'); go($back);
+            }
+            if ($cfg['user'] !== '' && $pass === '') { flash(t('Bitte das Passwort eingeben (nötig bei neuem Server oder Benutzer).'), 'err'); go($back); }
+            if (!function_exists('openssl_encrypt')) { flash(t('Ohne die PHP-Erweiterung openssl kann das Passwort nicht verschlüsselt werden.'), 'err'); go($back); }
+            set_setting('mail_event_' . $id, json_encode(['pass' => enc($pass)] + $cfg, JSON_UNESCAPED_UNICODE));
+            if (!isset($_POST['test'])) { flash(t('Mailserver für dieses Turnier gespeichert.')); go($back); }
+            $me = q("SELECT email FROM reg_users WHERE id=?", [uid()])->fetch();
+            if (!$me || !filter_var($me['email'], FILTER_VALIDATE_EMAIL)) { flash(t('In deinem Konto ist keine E-Mail-Adresse hinterlegt (Mein Konto).'), 'err'); go($back); }
+            try { event_smtp_send(['pass' => $pass] + $cfg, $me['email'], t('Testmail Anmeldeplattform'), t('Dies ist eine Testmail der Anmeldeplattform.')); flash(t('Gespeichert. Testmail an %s gesendet.', $me['email'])); }
+            catch (Throwable $x) { flash($x->getMessage(), 'err'); }
+            go($back);
         case 'set_sql':
             if (!is_admin()) deny();
             $old = sql_cfg(); $g = fn(string $k) => trim((string)($_POST[$k] ?? ''));
@@ -845,11 +963,11 @@ if ($p === 'csv') {
     header('Content-Disposition: attachment; filename="anmeldungen-turnier' . $ev['id'] . '-' . date('Ymd') . '.csv"');
     $o = fopen('php://output', 'w'); fwrite($o, "\xEF\xBB\xBF");
     $cell = fn($v) => preg_match('/^[=+\-@\t\r]/', (string)$v) ? "'" . $v : $v;      // CSV-Injection vermeiden
-    fputcsv($o, array_merge(['Referenz', 'Status', 'Durchgang', 'Nachname', 'Vorname', 'Geschlecht', 'Geburtsdatum', 'Verein', 'Vereinsnummer', 'Land', 'Lizenz', 'E-Mail', 'Bogenklasse', 'Altersklasse', 'Bezahlt', 'Bezahlt am', 'Nachweis-Typ', 'Turnier 1', 'Turnier 2', 'Turnier 3', 'ÖM-Jahr', 'ÖM-Turnier', 'Angemeldet am', 'Zustimmung Datenschutz am', 'Zustimmung Foto/Film', 'Rollstuhl'], is_team_event($ev) ? ['Mannschaft'] : [], array_column(extra_defs($ev), 0)), ';', '"', '');
+    fputcsv($o, array_merge(['Referenz', 'Status', 'Durchgang', 'Nachname', 'Vorname', 'Geschlecht', 'Geburtsdatum', 'Verein', 'Vereinsnummer', 'Land', 'Lizenz', 'E-Mail', 'Bogenklasse', 'Altersklasse', 'Bezahlt', 'Bezahlt am', 'Nachweis-Typ', 'Turnier 1', 'Turnier 2', 'Turnier 3', 'ÖM-Jahr', 'ÖM-Turnier', 'Angemeldet am', 'Zustimmung Datenschutz am', 'Zustimmung Foto/Film', 'Rollstuhl', 'Betrag'], is_team_event($ev) ? ['Mannschaft'] : [], array_column(extra_defs($ev), 0)), ';', '"', '');
     $csvTeams = is_team_event($ev) ? array_column(q("SELECT * FROM reg_teams WHERE event_id=?", [$ev['id']])->fetchAll(), null, 'id') : [];
     foreach (filter_entries($ev, event_entries($ev), entry_filter_params($_GET)) as $r)
         fputcsv($o, array_map($cell, array_merge([ref_code((int)$ev['id'], (int)$r['id']), $status[$r['id']] ?? '', $r['no'], $r['lastname'], $r['firstname'], $r['sex'] ? 'W' : 'M', dob_val($r['dob']), $r['club'], $r['club_code'], $r['country'], $r['license'], $r['email'],
-            $r['division'], $r['class'], $r['paid'] ? 'ja' : 'nein', $r['paid_at'], $r['qtype'], $r['q1'], $r['q2'], $r['q3'], $r['qy'], $r['qe'], $r['created'], $r['consent_at'], $r['consent_media'] ? 'ja' : 'nein', $r['wheelchair'] ? 'ja' : 'nein'], is_team_event($ev) ? [$csvTeams[$r['team_id']]['name'] ?? ''] : [], array_map(fn($d) => extra_vals($r)[$d[0]] ?? '', extra_defs($ev)))), ';', '"', '');
+            $r['division'], $r['class'], $r['paid'] ? 'ja' : 'nein', $r['paid_at'], $r['qtype'], $r['q1'], $r['q2'], $r['q3'], $r['qy'], $r['qe'], $r['created'], $r['consent_at'], $r['consent_media'] ? 'ja' : 'nein', $r['wheelchair'] ? 'ja' : 'nein', number_format(entry_amount($ev, $r), 2, ',', '')], is_team_event($ev) ? [$csvTeams[$r['team_id']]['name'] ?? ''] : [], array_map(fn($d) => extra_vals($r)[$d[0]] ?? '', extra_defs($ev)))), ';', '"', '');
     exit;
 }
 // ---- Ergebnisliste als ODS / result list as ODS ----
@@ -870,7 +988,7 @@ if ($p === 'resods') {
 if ($p === 'statscsv') {
     $ev = get_event((int)($_GET['id'] ?? 0));
     if (!can_view($ev)) deny();
-    [$st, $opt, $sessions] = stats_data($ev, entry_filter_params($_GET));
+    [$st, $opt, $sessions, $srows] = stats_data($ev, entry_filter_params($_GET));
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="statistik-turnier' . $ev['id'] . '-' . date('Ymd') . '.csv"');
     $out = fopen('php://output', 'w');
@@ -897,6 +1015,15 @@ if ($p === 'statscsv') {
             $line(t('Kombination'), '', stat_label($d, $opt['div']), stat_label($c, $opt['cls']), $st['combo'][$d][$c]);
         }
     }
+    [$xf, $sum] = extra_stats($ev, $srows);
+    if ($xf) {
+        $put([]); $put([t('Sonderangaben'), t('Auswahl'), t('Anzahl'), t('Bezahlt'), t('Nicht bezahlt')]);
+        foreach ($xf as $label => $vals) foreach ($vals as $v => $c) $put([$label, (string)$v, $c['n'], $c['paid'], $c['n'] - $c['paid']]);
+    }
+    if (fees_used($ev)) {
+        $put([]); $put([t('Beträge'), t('Gesamt'), t('Bezahlt'), t('Offen')]);
+        $put(['EUR', number_format($sum['all'], 2, ',', ''), number_format($sum['paid'], 2, ',', ''), number_format($sum['open'], 2, ',', '')]);
+    }
     exit;
 }
 $nav = ('<a href="admin.php">' . t('Turniere') . '</a><a href="admin.php?p=log">' . t('Protokoll') . '</a>') . (is_admin() ? ('<a href="admin.php?p=users">' . t('Benutzer') . '</a><a href="admin.php?p=master">' . t('Stammdaten') . '</a><a href="admin.php?p=settings">' . t('Einstellungen') . '</a><a href="admin.php?p=check">' . t('Schema-Check') . '</a><a href="diag.php">' . t('Diagnose') . '</a>') : '')
@@ -916,6 +1043,17 @@ $nav = $navKey === '' ? preg_replace('~<a href="admin\.php">~', '<a class="on" h
 page_head(t('Backend'), $nav);
 try {
 
+// Button oben auf allen Turnierseiten / back button on top of all tournament pages
+if (in_array($p, ['event', 'entries', 'edit', 'stats', 'mail', 'log'], true) && ($bid = (int)($_GET['id'] ?? 0))) {
+    $to = 'admin.php';                                                   // Einstellungen und Anmeldungen -> Turnierliste
+    if ($p === 'edit') {
+        $bid = (int)q("SELECT event_id FROM reg_entries WHERE id=?", [$bid])->fetchColumn();
+        $bq = entry_filter_query(entry_filter_params((function () { parse_str((string)($_GET['ret'] ?? ''), $a); return $a; })()));
+        $to = 'admin.php?p=entries&id=' . $bid . ($bq !== '' ? '&' . $bq : '');
+    } elseif (in_array($p, ['stats', 'mail', 'log'], true)) $to = 'admin.php?p=entries&id=' . $bid;
+    echo '<p><a class="btn ghost" href="' . e($to) . '">' . t('Zurück zur Übersicht') . '</a></p>';
+}
+
 // ---- Turnierliste -----------------------------------------------------------
 if ($p === 'events') {
     $sql = "SELECT v.*,u.username,u.fullname FROM reg_events v LEFT JOIN reg_users u ON u.id=v.owner_id";
@@ -925,10 +1063,11 @@ if ($p === 'events') {
     elseif (role() === 'kassier') $rows = q("$sql WHERE v.id IN (SELECT event_id FROM reg_event_users WHERE user_id=?) ORDER BY v.id DESC", [uid()])->fetchAll();
     else $rows = q("$sql ORDER BY v.id DESC")->fetchAll();
     $rows = sort_events_by_date($rows);
-    echo ('<h2>' . t('Turniere') . '</h2><div class="box scroll"><table><thead><tr><th>' . t('Titel') . '</th><th>' . t('Status') . '</th><th>' . t('Organisationsleitung') . '</th><th></th></tr></thead><tbody>');
-    if (!$rows) echo ('<tr><td colspan="4" class="empty">' . t('Keine Turniere')) . (in_array(role(), ['kassier', 'auswerter', 'turnierorga'], true) ? (' ' . t('zugewiesen')) : '') . '.</td></tr>';
+    echo ('<h2>' . t('Turniere') . '</h2><div class="box scroll"><table><thead><tr><th>' . t('Code') . '</th><th>' . t('Titel') . '</th><th>' . t('Status') . '</th><th>' . t('Organisationsleitung') . '</th><th></th></tr></thead><tbody>');
+    if (!$rows) echo ('<tr><td colspan="5" class="empty">' . t('Keine Turniere')) . (in_array(role(), ['kassier', 'auswerter', 'turnierorga'], true) ? (' ' . t('zugewiesen')) : '') . '.</td></tr>';
     foreach ($rows as $r) {
-        echo '<tr><td>' . e($r['title']) . kind_tag($r) . '</td><td><span class="tag">' . ($r['published'] ? t('öffentlich') : t('unveröffentlicht')) . '</span> <span class="tag ' . (event_is_open($r) ? 'paid' : 'open') . '">' . (event_is_open($r) ? t('Anmeldung offen') : event_state($r)) . '</span></td>'
+        $code = (string)iq("SELECT ToCode FROM Tournament WHERE ToId=?", [$r['to_id']])->fetchColumn();
+        echo '<tr><td>' . e($code !== '' ? $code : '–') . '</td><td>' . e($r['title']) . kind_tag($r) . '</td><td><span class="tag">' . ($r['published'] ? t('öffentlich') : t('unveröffentlicht')) . '</span> <span class="tag ' . (event_is_open($r) ? 'paid' : 'open') . '">' . (event_is_open($r) ? t('Anmeldung offen') : event_state($r)) . '</span></td>'
            . '<td>' . e($r['fullname'] ?: $r['username'] ?: '–') . '</td><td><div class="acts">'
            . (can_event($r) ? '<a class="btn sm ghost" href="?p=event&id=' . $r['id'] . ('">' . t('Einstellungen') . '</a>') : '') . '<a class="btn sm ghost" href="?p=entries&id=' . $r['id'] . ('">' . t('Anmeldungen') . '</a><a class="btn sm ghost" href="?p=stats&id=') . $r['id'] . ('">' . t('Statistik') . '</a><a class="btn sm ghost" href="?p=csv&id=') . $r['id'] . ('">' . t('CSV') . '</a>') . (can_cash($r) ? '<a class="btn sm ghost" href="?p=mail&id=' . $r['id'] . ('">' . t('Rundmail') . '</a>') : '')
            . (can_event($r) ? '<form method="post" class="inl">' . tf() . '<input type="hidden" name="a" value="toggle_event"><input type="hidden" name="id" value="' . $r['id'] . '"><button class="sm ghost">' . (event_starts_later($r) ? t('Jetzt öffnen') : ($r['is_open'] ? t('Anmeldung schließen') : t('Anmeldung öffnen'))) . '</button></form>' : '')
@@ -987,8 +1126,8 @@ if ($p === 'event') {
     </div>
     <h3><?= t('Verantwortliche') ?></h3>
     <div class="box grid">
-      <?php if (is_admin()) { ?><label><?= t('Organisationsleitung') ?><select name="owner_id"><option value="0">–</option>
-        <?php foreach (q("SELECT id,username,fullname FROM reg_users WHERE role IN ('admin','orga') ORDER BY fullname") as $u) echo '<option value="' . $u['id'] . '"' . ($u['id'] == $ev['owner_id'] ? ' selected' : '') . '>' . e($u['fullname'] ?: $u['username']) . '</option>'; ?>
+      <?php if (can_set_owner($ev)) { ?><label><?= t('Organisationsleitung') ?><select name="owner_id"><option value="0">–</option>
+        <?php foreach (q("SELECT id,username,fullname FROM reg_users WHERE role IN ('admin','orga') OR id=? ORDER BY fullname", [(int)$ev['owner_id']]) as $u) echo '<option value="' . $u['id'] . '"' . ($u['id'] == $ev['owner_id'] ? ' selected' : '') . '>' . e($u['fullname'] ?: $u['username']) . '</option>'; ?>
       </select></label><?php } ?>
       <div class="wide"><strong><?= t('Kassier:innen für dieses Turnier freigeben (höchstens 2)') ?></strong>
         <?php $ks = q("SELECT id,username,fullname FROM reg_users WHERE role IN ('kassier','admin') ORDER BY fullname")->fetchAll();
@@ -1012,13 +1151,21 @@ if ($p === 'event') {
       <label><?= t('Nenngeld in EUR') ?><input name="fee" maxlength="12" inputmode="decimal" value="<?= e($ev['fee']) ?>" placeholder="z. B. 25,00"><small class="hint"><?= t('Optional. Für den PayPal-Link und die Mail-Variable {nenngeld}.') ?></small></label>
       <label><?= t('PayPal.Me-Name') ?><input name="paypal_me" maxlength="80" value="<?= e($ev['paypal_me']) ?>" placeholder="<?= e(t('z. B. paypal.me/meinverein')) ?>"><small class="hint"><?= t('Optional, alternative Zahlung.') ?></small></label>
     </div>
+    <h3><?= t('Nenngeld je Altersklasse (optional)') ?></h3>
+    <div class="box">
+      <p class="info"><?= t('Leer = allgemeines Nenngeld. 0 = kostenlos.') ?></p>
+      <div class="grid"><?php $fc = fee_classes($ev); foreach ($o['cls'] as $k => $d) echo '<label>' . e($k . ' – ' . $d) . '<input name="fee_cls[' . e($k) . ']" inputmode="decimal" maxlength="12" value="' . (isset($fc[$k]) ? e(number_format((float)$fc[$k], 2, ',', '')) : '') . '"></label>'; ?></div>
+    </div>
     <h3><?= t('Zusatzfelder in der Anmeldung (optional)') ?></h3>
     <div class="box">
-      <p class="info"><?= t('Beispiel: Bezeichnung „Mittagessen“, Auswahl „Schnitzel, Vegetarisch, Keines“. Ohne Auswahl kann frei geschrieben werden. Die Angaben sind nicht öffentlich.') ?></p>
-      <?php $xd = extra_defs($ev); for ($i = 0; $i < 10; $i++) { [$xl, $xo, $xr] = $xd[$i] ?? ['', [], false]; ?>
+      <p class="info"><?= t('Beispiel: Bezeichnung „Mittagessen“, Auswahl „Schnitzel, Vegetarisch, Keines“. Ohne Auswahl kann frei geschrieben werden. Die Angaben sind nicht öffentlich.') ?> <?= t('Sonderkosten: Preis mit = anhängen, z. B. „Schnitzel=12,50, Keines“.') ?></p>
+      <?php $xd = extra_defs($ev); for ($i = 0; $i < 10; $i++) { [$xl, $xo, $xr, $xp] = $xd[$i] ?? ['', [], false, []];
+          $xo = array_map(fn($n) => isset($xp[$n]) ? $n . '=' . number_format($xp[$n], 2, ',', '') : $n, $xo); ?>
       <div class="grid xfrow"<?= $i > count($xd) ? ' hidden' : '' ?>>
         <label><?= t('Bezeichnung') ?><input name="xf[<?= $i ?>][l]" maxlength="80" value="<?= e($xl) ?>"></label>
         <label><?= t('Auswahl (mit Komma trennen, leer = Freitext)') ?><input name="xf[<?= $i ?>][o]" maxlength="200" value="<?= e(implode(', ', $xo)) ?>"></label>
+        <label><?= t('Preis bei Freitext in EUR (optional)') ?><input name="xf[<?= $i ?>][f]" inputmode="decimal" maxlength="12" value="<?= isset($xp['*']) ? e(number_format($xp['*'], 2, ',', '')) : '' ?>"></label>
+        <?php if ($i) { ?><label class="chk"><input type="checkbox" name="xf[<?= $i ?>][d]" value="1" <?= !empty($xd[$i][4]) ? 'checked' : '' ?>> <?= t('Nur anzeigen, wenn im Feld davor „Ja“ gewählt ist') ?></label><?php } ?>
         <label class="chk"><input type="checkbox" name="xf[<?= $i ?>][p]" value="1" <?= $xr ? 'checked' : '' ?>> <?= t('Pflichtfeld') ?></label>
       </div>
       <?php } ?>
@@ -1056,6 +1203,18 @@ if ($p === 'event') {
       <?php } ?>
     </div>
     <button class="go"><?= t('Speichern und mit ianseo abgleichen') ?></button></form>
+    <h3><?= t('Eigener Mailserver für dieses Turnier (optional)') ?></h3>
+    <?php $em = event_mail_cfg((int)$ev['id']); $ev_in = fn($k) => e($em[$k] ?? ''); ?>
+    <form method="post" class="box grid"><?= tf() ?><input type="hidden" name="a" value="event_mail"><input type="hidden" name="id" value="<?= $ev['id'] ?>">
+      <label><?= t('SMTP-Server') ?><input name="s_host" value="<?= $ev_in('host') ?>" placeholder="mail.gmx.net"></label>
+      <label><?= t('Port') ?><input type="number" name="s_port" value="<?= e($em['port'] ?? 587) ?>"></label>
+      <label><?= t('Verschlüsselung') ?><select name="s_secure"><option value="tls">STARTTLS</option><option value="ssl"<?= ($em['secure'] ?? '') === 'ssl' ? ' selected' : '' ?>>SSL/TLS</option></select></label>
+      <label><?= t('Benutzername') ?><input name="s_user" value="<?= $ev_in('user') ?>" autocomplete="off"></label>
+      <label><?= t('Passwort') ?><input type="password" name="s_pass" autocomplete="new-password" placeholder="<?= $em ? e(t('gespeichert – leer lassen zum Beibehalten')) : '' ?>"></label>
+      <label><?= t('Absender-Adresse') ?><input type="email" name="m_from" value="<?= $ev_in('from') ?>"></label>
+      <label><?= t('Absendername') ?><input name="m_from_name" value="<?= $ev_in('from_name') ?>" maxlength="100"></label>
+      <div class="checks"><button><?= t('Speichern') ?></button> <button name="test" value="1"><?= t('Speichern und Testmail senden') ?></button><?php if ($em) { ?> <button name="remove" value="1" formnovalidate><?= t('Entfernen') ?></button><?php } ?></div>
+      <p class="info wide"><?= t('Leer = zentraler Mailserver. Schlägt der Turnier-Server fehl, wird über den zentralen Server gesendet.') ?></p></form>
     <h3><?= t('Testmail') ?></h3>
     <form method="post" class="box grid"><?= tf() ?><input type="hidden" name="a" value="mail_tpl_test"><input type="hidden" name="id" value="<?= $ev['id'] ?>">
       <label><?= t('Testmail: Art') ?><select name="kind"><option value="reg"><?= t('Nach der Anmeldung') ?></option><option value="ok"><?= t('Startplatz bestätigt') ?></option></select></label>
@@ -1114,9 +1273,10 @@ if ($p === 'entries') {
        . '<a class="btn sm ghost" href="?p=csv&id=' . $ev['id'] . ($fq !== '' ? '&' . $fq : '') . ('">' . t('CSV exportieren')) . ($fq !== '' ? (' ' . t('(gefiltert)')) : '') . '</a> <a class="btn sm ghost" href="?p=stats&id=' . $ev['id'] . ('">' . t('Statistik') . '</a> ')
        . ($cash ? '<a class="btn sm ghost" href="?p=mail&id=' . $ev['id'] . ($fq !== '' ? '&' . $fq : '') . ('">' . t('Rundmail')) . ($fq !== '' ? (' ' . t('an Filterauswahl')) : '') . '</a> ' : '') . '<a class="btn sm ghost" href="?p=log&id=' . $ev['id'] . ('">' . t('Protokoll') . '</a>')
        . (can_event($ev) ? ' <a class="btn sm ghost" href="?p=resods&id=' . $ev['id'] . ('">' . t('Ergebnisliste (ODS)') . '</a>') : '')
-       . filter_form($ev, 'entries', $allRows, $f, t('Filtern'))
+       . ' <button type="button" class="sm ghost" id="freset">' . t('Filter zurücksetzen') . '</button>'
        . '<p class="info">' . ($fq !== '' ? count($rows) . (' ' . t('von') . ' ') . count($allRows) . (' ' . t('Anmeldungen (gefiltert)')) : count($allRows) . (' ' . t('Anmeldungen'))) . '</p>'
-       . ('<div class="box scroll"><table><thead><tr><th>' . t('Durchgang') . '</th><th>' . t('Name') . '</th><th>' . t('Verein') . '</th><th>' . t('Lizenz') . '</th><th>' . t('Bogen-/Altersklasse') . '</th><th>' . t('E-Mail') . '</th>') . ($oem ? ('<th>' . t('Nachweis') . '</th>') : '') . ('<th>' . t('Status') . '</th><th>' . t('Zahlung') . '</th><th>' . t('in ianseo') . '</th>') . ($cash ? '<th></th>' : '') . '</tr></thead><tbody>';
+       . '<style>main{max-width:none}table.entries{font-size:.9em}table.entries th{white-space:normal;vertical-align:bottom}table.entries th,table.entries td{padding:.3rem .4rem}table.entries select{max-width:11rem}table.entries td.mail{overflow-wrap:anywhere;min-width:9rem}table.entries td.proof{min-width:12rem}table.entries button.sm{white-space:normal}table.entries tbody tr{background:#fff}table.entries tbody tr:nth-child(even){background:#e4e4e4}table.entries td.act{position:sticky;right:0;background:inherit;box-shadow:-3px 0 5px rgba(0,0,0,.12)}table.entries td.act>*{display:flex;margin:.15rem 0;justify-content:center}table.entries td.act button{width:100%}</style>'
+       . ('<div class="box scroll"><table class="entries" data-ev="' . (int)$ev['id'] . '"><thead><tr><th>' . t('Durchgang') . '</th><th>' . t('Name') . '</th><th>' . t('Verein') . '</th><th>' . t('Lizenz') . '</th><th>' . str_replace('/', '/<br>', t('Bogen-/Altersklasse')) . '</th><th>' . t('E-Mail') . '</th>') . ($oem ? ('<th>' . t('Nachweis') . '</th>') : '') . (extra_defs($ev) ? '<th>' . t('Sonderangaben') . '</th>' : '') . (fees_used($ev) ? '<th>' . t('Betrag') . '</th>' : '') . ('<th>' . t('Status') . '</th><th>' . t('Zahlung') . '</th><th>' . t('in ianseo') . '</th>') . ($cash ? '<th></th>' : '') . '</tr></thead><tbody>';
     $sl = q("SELECT * FROM reg_sessions WHERE event_id=? ORDER BY no", [$ev['id']])->fetchAll();
     // Nachweis verifizieren dürfen nur Auswertung und Administrator / only evaluation and administrator may verify
     $canVer = can_verify($ev);
@@ -1135,7 +1295,7 @@ if ($p === 'entries') {
         $h .= '<button class="sm ghost" onclick="return confirm(' . e(json_encode($ask, JSON_UNESCAPED_UNICODE)) . (')">' . t('Verein übernehmen:') . ' ') . e($club['name']) . '</button></form>';
         return $h;
     };
-    if (!$rows) echo '<tr><td colspan="11" class="empty">' . ($allRows ? t('Keine Anmeldung entspricht dem Filter.') : t('Noch keine Anmeldungen.')) . '</td></tr>';
+    if (!$rows) echo '<tr><td colspan="13" class="empty">' . ($allRows ? t('Keine Anmeldung entspricht dem Filter.') : t('Noch keine Anmeldungen.')) . '</td></tr>';
     foreach ($rows as $r) {
         $btn = fn($act, $v, $label, $cls = '') => '<form method="post" class="inl">' . tf() . '<input type="hidden" name="a" value="' . $act . '"><input type="hidden" name="id" value="' . $r['id'] . '"><input type="hidden" name="v" value="' . $v . '"><input type="hidden" name="ret" value="' . e($fq) . '"><button class="sm ' . $cls . '"' . ($act === 'del_entry' ? ' onclick="return confirm(' . jsq('Wirklich löschen?') . ')"' : '') . '>' . $label . '</button></form>';
         if ($cash) {
@@ -1143,6 +1303,11 @@ if ($p === 'entries') {
             foreach ($sl as $s) $mv .= '<option value="' . $s['id'] . '"' . ($s['id'] == $r['session_id'] ? ' selected' : '') . '>' . $s['no'] . ($s['name'] ? ' – ' . e($s['name']) : '') . '</option>';
             $mv .= '</select></form>';
         } else $mv = $r['no'] . ($r['sname'] ? ' – ' . e($r['sname']) : '');
+        $licBtn = '';
+        if ($cash && (!lic_clean($r) || !lic_ready($r))) {
+            $licBtn = '<br>' . (!empty($r['lic_ok']) ? $btn('lic_ok', 0, t('bestätigt ✓ (zurücknehmen)'), 'ghost')
+                : (lic_ready($r) ? $btn('lic_ok', 0, t('Lizenz zurückhalten'), 'ghost') : $btn('lic_ok', 1, t('Lizenz bestätigen'), 'go')));
+        }
         // Grund für die Warteliste bei ÖM/ÖSTM / reason for the waiting list at Austrian championships
         // Mannschaft (Name und Nummer, sobald nach ianseo übertragen) / team (name and number once transferred to ianseo)
         $teamTag = '';
@@ -1151,39 +1316,52 @@ if ($p === 'entries') {
             $teamTag = ('<br><small>' . t('Mannschaft:') . ' ') . e($tm['name']) . ($tm['seq'] ? (' ' . t('(Nr.') . ' ') . (int)$tm['seq'] . ')' : '') . '</small>';
         }
         $why = '';
-        if ($oem && ($status[$r['id']] ?? '') !== 'Starter') {
-            if (!$r['paid'] && !$r['qual_ok']) $reason = t('Zahlung und Nachweis offen');
+        if (($status[$r['id']] ?? '') !== 'Starter') {
+            if ($oem && !$r['paid'] && !$r['qual_ok']) $reason = t('Zahlung und Nachweis offen');
             elseif (!$r['paid']) $reason = t('Zahlung offen');
-            elseif (!$r['qual_ok']) $reason = t('Nachweis offen');
+            elseif ($oem && !$r['qual_ok']) $reason = t('Nachweis offen');
             else $reason = t('Kapazität');
             $why = '<br><small>' . $reason . '</small>';
         }
+        if ($r['paid'] && !lic_ready($r)) $why = '<br><small>' . (($r['lic_ok_by'] ?? '') === LIC_REVOKED ? t('Lizenz zurückgehalten') : t('Lizenz nicht bestätigt')) . ($oem && !$r['qual_ok'] ? ', ' . t('Nachweis offen') : '') . '</small>';
         // Zelle "Nachweis" bei ÖM/ÖSTM / "evidence" cell at Austrian championships
         $proofCell = '';
         if ($oem) {
-            $proofCell = '<td><small>' . e(qual_text($r)) . '</small><br>';
-            if ($r['qual_ok']) {
-                $proofCell .= ('<span class="tag paid">' . t('verifiziert') . '</span>');
-                if ((string)$r['qual_ok_by'] !== '') {
-                    $when = $r['qual_ok_at'] ? ', ' . date('d.m.Y', (int)strtotime($r['qual_ok_at'])) : '';
-                    $proofCell .= ' <small>' . e($r['qual_ok_by'] . $when) . '</small>';
-                }
-            } else {
-                $proofCell .= ('<span class="tag open">' . t('offen') . '</span>');
-            }
-            if ($canVer) {
-                $proofCell .= ' ' . ($r['qual_ok'] ? $btn('qual_ok', 0, t('zurücknehmen'), 'ghost') : ((int)$r['qtype'] === 3 && (string)$r['qe'] === '' ? '<span class="tag open">' . t('Nachweis fehlt – bitte bearbeiten') . '</span>' : $btn('qual_ok', 1, t('Nachweis bestätigen'), 'go')));
-            }
+            $missing = (int)$r['qtype'] === 3 && (string)$r['qe'] === '';
+            $state = $r['qual_ok'] ? t('verifiziert') : ($missing ? t('Nachweis fehlt') : t('offen'));
+            $proofCell = '<td class="proof" data-f="' . e($state) . '"><small>' . qual_html($r) . '</small><br>';
+            if ($r['qual_ok']) $proofCell .= $canVer ? $btn('qual_ok', 0, t('verifiziert ✓ (zurücknehmen)'), 'ghost') : '<span class="tag paid">' . t('verifiziert') . '</span>';
+            elseif (!$canVer) $proofCell .= '<span class="tag open">' . t('offen') . '</span>';
+            elseif ($missing) $proofCell .= '<span class="tag open">' . t('Nachweis fehlt – bitte bearbeiten') . '</span>';
+            else $proofCell .= $btn('qual_ok', 1, t('Nachweis bestätigen'), 'go');
             $proofCell .= '</td>';
         }
-        echo '<tr><td>' . $mv . '</td><td>' . e($r['lastname'] . ' ' . $r['firstname']) . '<br><small>' . e(dob_val($r['dob']) ?: '–') . ' · ' . ref_code((int)$ev['id'], (int)$r['id']) . '</small>' . $teamTag . (($r['note'] ?? '') !== '' ? '<br><small>✎ ' . e($r['note']) . '</small>' : '') . (extra_text($r) !== '' ? '<br><small>' . e(extra_text($r)) . '</small>' : '') . '</td><td>' . e($r['club'] . ($r['country'] !== '' ? ' (' . $r['country'] . ')' : '')) . '</td><td>' . e($r['license'] ?: '–') . lic_tag((string)$r['lic_check']) . $takeClub($r) . '</td><td>' . e($r['division'] . ' / ' . $r['class']) . '</td><td>' . e($r['email']) . '</td>'
+        echo '<tr><td data-f="' . e($r['no'] . ($r['sname'] ? ' – ' . $r['sname'] : '')) . '">' . $mv . '</td><td>' . e($r['lastname'] . ' ' . $r['firstname']) . '<br><small>' . e(dob_val($r['dob']) ?: '–') . ' · ' . ref_code((int)$ev['id'], (int)$r['id']) . '</small>' . $teamTag . (($r['note'] ?? '') !== '' ? '<br><small>✎ ' . e($r['note']) . '</small>' : '') . '</td><td>' . club_logo((string)$r['club_code']) . e($r['club'] . ($r['country'] !== '' ? ' (' . $r['country'] . ')' : '')) . '</td><td>' . e($r['license'] ?: '–') . lic_tag((string)$r['lic_check']) . $takeClub($r) . $licBtn . '</td><td data-f="' . e($r['division'] . ' / ' . $r['class']) . '">' . e($r['division'] . ' / ' . $r['class']) . '</td><td class="mail">' . e($r['email']) . '</td>'
            . $proofCell
-           . '<td><span class="tag ' . (($status[$r['id']] ?? '') === 'Starter' ? 'paid' : '') . '">' . t($status[$r['id']] ?? '?') . '</span>' . $why . '</td>'
-           . '<td>' . ($cash ? ($r['paid'] ? $btn('paid', 0, t('bezahlt ✓ (zurücksetzen)'), 'ghost') : $btn('paid', 1, t('als bezahlt markieren'), 'go')) : ($r['paid'] ? t('bezahlt') : t('offen'))) . '</td>'
-           . '<td>' . ($r['en_id'] ? (t('ja (EnId') . ' ') . $r['en_id'] . ')' : '–') . '</td>'
-           . ($cash ? '<td><a class="btn sm ghost" href="?p=edit&id=' . $r['id'] . ($fq !== '' ? '&ret=' . rawurlencode($fq) : '') . ('">' . t('Bearbeiten') . '</a> ') . $btn('del_entry', 0, t('Löschen'), 'dng') . '</td>' : '') . '</tr>';
+           . (extra_defs($ev) ? '<td>' . (implode('<br>', array_map(fn($k, $v) => e($k) . ': <strong>' . e($v) . '</strong>', array_keys($x = array_filter(extra_vals($r), fn($v) => $v !== '')), $x)) ?: '–') . '</td>' : '')
+           . (fees_used($ev) ? '<td>' . e(money(entry_amount($ev, $r), lang())) . '</td>' : '')
+           . '<td data-f="' . t($status[$r['id']] ?? '?') . '"><span class="tag ' . (($status[$r['id']] ?? '') === 'Starter' ? 'paid' : '') . '">' . t($status[$r['id']] ?? '?') . '</span>' . $why . '</td>'
+           . '<td data-f="' . ($r['paid'] ? t('bezahlt') : t('offen')) . '">' . ($cash ? ($r['paid'] ? $btn('paid', 0, t('als nicht bezahlt markieren'), 'ghost') : $btn('paid', 1, t('als bezahlt markieren'), 'go')) : ($r['paid'] ? t('bezahlt') : t('offen'))) . '</td>'
+           . '<td data-f="' . ($r['en_id'] ? t('ja') : t('nein')) . '">' . ($r['en_id'] ? '<span title="EnId ' . (int)$r['en_id'] . '">' . t('ja') . '</span>' : (($status[$r['id']] ?? '') === 'Starter' ? '<form method="post" class="inl">' . tf() . '<input type="hidden" name="a" value="sync"><input type="hidden" name="id" value="' . $ev['id'] . '"><button class="sm go">' . t('In ianseo übernehmen') . '</button></form>' : '–')) . '</td>'
+           . ($cash ? '<td class="act"><a class="btn sm ghost" href="?p=edit&id=' . $r['id'] . ($fq !== '' ? '&ret=' . rawurlencode($fq) : '') . ('">' . t('Bearbeiten') . '</a> ') . $btn('del_entry', 0, t('Löschen'), 'dng') . '</td>' : '') . '</tr>';
     }
     echo '</tbody></table></div>';
+    echo <<<'HTML'
+<script>(function(){var t=document.querySelector("table.entries");if(!t||!t.tBodies[0].rows.length||!t.tBodies[0].rows[0].cells[1])return;
+var key="atrf"+t.dataset.ev,h=t.tHead.rows[0],r=t.tHead.insertRow(),rows=[].slice.call(t.tBodies[0].rows),f=[],saved={};
+try{saved=JSON.parse(sessionStorage.getItem(key))||{}}catch(e){}
+function txt(c){if(c.hasAttribute("data-f"))return c.dataset.f;var x=c.cloneNode(true);x.querySelectorAll("select,button,a,form").forEach(function(e){e.remove()});return x.textContent}
+function run(){var s={};f.forEach(function(e,i){if(e&&e.value)s[i]=e.value});
+rows.forEach(function(tr){tr.hidden=Object.keys(s).some(function(i){var v=txt(tr.cells[i]),q=s[i];return f[i].tagName==="SELECT"?v!==q:v.toLowerCase().indexOf(q.trim().toLowerCase())<0})});
+try{sessionStorage.setItem(key,JSON.stringify(s))}catch(e){}}
+[].forEach.call(h.cells,function(c,i){var th=document.createElement("th");r.appendChild(th);if(!c.textContent.trim())return;var e;
+if(rows[0].cells[i].hasAttribute("data-f")){e=document.createElement("select");e.add(new Option("–",""));
+rows.map(function(x){return x.cells[i].dataset.f}).filter(function(v,k,a){return v&&a.indexOf(v)===k}).sort().forEach(function(v){e.add(new Option(v,v))})}
+else{e=document.createElement("input");e.type="search"}
+e.setAttribute("aria-label","Filter "+c.textContent);e.style.cssText="width:100%;min-width:3.5rem;min-height:2rem;padding:.2rem .3rem";
+if(saved[i]){e.value=saved[i]}e.addEventListener("input",run);e.addEventListener("change",run);th.appendChild(e);f[i]=e});
+var z=document.getElementById("freset");if(z)z.addEventListener("click",function(){f.forEach(function(e){if(e)e.value=""});run()});run()})();</script>
+HTML;
     if (can_event($ev) && !is_team_event($ev)) echo ('<h3>' . t('Anmeldungen importieren') . '</h3><form method="post" enctype="multipart/form-data" class="box stack">') . tf() . '<input type="hidden" name="a" value="import_entries"><input type="hidden" name="id" value="' . $ev['id'] . '">'
        . ('<p class="info">' . t('CSV im Format des Exports (Spalten u. a. Durchgang, Nachname, Vorname, Geschlecht, Geburtsdatum, Verein, Vereinsnummer, Lizenz, E-Mail, Bogenklasse, Altersklasse, Bezahlt). Der Import gilt nur für dieses Turnier, Duplikate (gleicher Name, Geburtsdatum und Durchgang) werden übersprungen, es werden keine Mails versendet. Bezahlte Starter werden mit vorhandenen ianseo-Einträgen verknüpft, sonst neu angelegt.') . '</p>')
        . ('<label>' . t('CSV-Datei') . '<input type="file" name="csv" accept=".csv,.txt,text/csv" required></label><button class="go">' . t('Importieren') . '</button></form>');
@@ -1233,7 +1411,7 @@ if ($p === 'edit') {
        . 'x.addEventListener("change",f);f();})();</script>';
     echo extra_inputs($ev, array_map(fn($d) => extra_vals($r)[$d[0]] ?? '', extra_defs($ev)), false);
     if (($r['note'] ?? '') !== '') echo '<p class="info wide">' . t('Anmerkung') . ': ' . e($r['note']) . '</p>';
-    echo ('<button class="go wide">' . t('Speichern') . '</button></form><p><a href="?p=entries&id=') . $ev['id'] . e(($bq = (string)($_GET['ret'] ?? '')) !== '' ? '&' . $bq : '') . ('">' . t('Zurück zur Liste') . '</a></p>');
+    echo ('<button class="go wide">' . t('Speichern') . '</button></form>');
 }
 
 // ---- Benutzer ---------------------------------------------------------------
@@ -1265,12 +1443,15 @@ if ($p === 'master') {
     if (!is_admin()) deny();
     $na = (int)q("SELECT COUNT(*) FROM reg_athletes")->fetchColumn(); $nc = (int)q("SELECT COUNT(*) FROM reg_clubs")->fetchColumn(); $sq = trim((string)($_GET['q'] ?? ''));
     echo ('<h2>' . t('Stammdaten: Schützen und Vereine') . '</h2><div class="box"><div class="kv"><span>' . t('Bestand') . '</span><div><strong>') . $na . ('</strong> ' . t('Schützen,') . ' <strong>') . $nc . ('</strong> ' . t('Vereine') . '</div></div>')
-       . ('<div class="kv"><span>' . t('Spalten der CSV') . '</span><div><code>' . t('Lizenznummer; Vorname; Nachname; Vereinsnummer; Vereinsname; Bundeslandkürzel; Bundeslandname; Geschlecht (optional: M/W)') . '; ' . e(t('Altersklassen (optional, z. B. "M,50M")')) . '</code></div></div>')
-       . ('<p class="info">' . t('Trennzeichen ; , oder Tab, UTF-8 oder Windows-1252. Die Reihenfolge der Spalten ist fix wie oben angegeben, die Überschriften sind beliebig. Die ersten drei Spalten sind Pflicht; leere Spalten dazwischen müssen erhalten bleiben. Die Vereine ergeben sich aus den Zeilen der Schützen und erscheinen im Anmeldeformular als Auswahl. Die Vereinsnummer wird als Vereinscode in ianseo verwendet, der Name als „BL-Kürzel/Vereinsname“ (z. B. B/BC-Wiesfleck).') . '</p>')
+       . ('<div class="kv"><span>' . t('Spalten der CSV') . '</span><div><code>' . t('Lizenznummer; Vorname; Nachname; Vereinsnummer; Geschlecht (optional: M/W)') . '; ' . e(t('Altersklassen (optional, z. B. "M,50M")')) . '</code></div></div>')
+       . ('<p class="info">' . t('Trennzeichen ; , oder Tab, UTF-8 oder Windows-1252. Die Reihenfolge der Spalten ist fix, die Überschriften sind beliebig. Die ersten drei Spalten sind Pflicht; leere Spalten dazwischen müssen erhalten bleiben. Verein und Bundesland kommen über die Vereinsnummer aus der Vereinsliste.') . '</p>')
        . '<form method="post" enctype="multipart/form-data" class="stack">' . tf() . '<input type="hidden" name="a" value="import_master">'
        . ('<label>' . t('CSV-Datei') . '<input type="file" name="csv" accept=".csv,.txt,text/csv" required></label>')
        . ('<label class="chk"><input type="radio" name="mode" value="merge" checked> ' . t('Ergänzen / aktualisieren (bestehende Einträge bleiben)') . '</label>')
-       . ('<label class="chk"><input type="radio" name="mode" value="replace"> ' . t('Bisherige Listen komplett ersetzen') . '</label><button>' . t('Importieren') . '</button></form></div>')
+       . ('<label class="chk"><input type="radio" name="mode" value="replace"> ' . t('Bisherige Schützenliste ersetzen (Vereine bleiben erhalten)') . '</label><button>' . t('Importieren') . '</button></form></div>')
+       . '<div class="box"><h4>' . t('Vereinsliste') . '</h4><p class="info">' . t('Spalten in dieser Reihenfolge: Vereinsnummer; Vereinsname; Bundeslandkürzel; Status; Bundeslandname (optional). Vorhandene Vereine werden aktualisiert, keiner wird gelöscht.') . '</p>'
+       . '<form method="post" enctype="multipart/form-data" class="stack">' . tf() . '<input type="hidden" name="a" value="import_clubs"><label>' . t('CSV-Datei') . '<input type="file" name="csv" accept=".csv,.txt,text/csv" required></label><button>' . t('Importieren') . '</button></form>'
+       . '<form method="post" enctype="multipart/form-data" class="stack">' . tf() . '<input type="hidden" name="a" value="import_logos"><label>' . t('Vereinslogos (ZIP, Dateiname = Vereinsnummer, z. B. 429.png)') . '<input type="file" name="zip" accept=".zip" required></label><button>' . t('Logos importieren') . '</button></form></div>'
        . '<div class="box"><h4>' . t('Teilnahmen für den ÖM/ÖSTM-Nachweis') . '</h4><p class="info">' . t('Bestand: %d Teilnahmen. Spalten in dieser Reihenfolge (Überschriften beliebig): Lizenznummer; Turniername; Datum (TT.MM.JJJJ); TourType; CompTyp; Division; weitere Spalten werden ignoriert. Erfüllt ist der Nachweis mit 3 Turnieren in den 12 Monaten vor Turnierbeginn oder mit einer Teilnahme an einer Staatsmeisterschaft (CompTyp „ÖM“ oder „ÖSTM“).', (int)q("SELECT COUNT(*) FROM reg_results")->fetchColumn()) . '</p>'
        . '<form method="post" enctype="multipart/form-data" class="stack">' . tf() . '<input type="hidden" name="a" value="import_results">'
        . '<label>' . t('CSV-Datei') . '<input type="file" name="csv" accept=".csv,.txt,text/csv" required></label>'
@@ -1281,7 +1462,7 @@ if ($p === 'master') {
     $like = '%' . $sq . '%';
     $rows = q("SELECT a.license,a.lastname,a.firstname,a.sex,a.club_code,c.name,c.state_code,c.state,a.classes FROM reg_athletes a LEFT JOIN reg_clubs c ON c.code=a.club_code
                WHERE ?='' OR a.license LIKE ? OR a.lastname LIKE ? OR a.firstname LIKE ? OR c.name LIKE ? ORDER BY a.lastname,a.firstname LIMIT 300", [$sq, $like, $like, $like, $like])->fetchAll(PDO::FETCH_NUM);
-    foreach ($rows as $r) { $lic = array_shift($r); $r[2] = $r[2] === null ? '–' : ((int)$r[2] ? 'W' : 'M'); echo '<tr><td><a href="?p=athlete&l=' . rawurlencode((string)$lic) . '">' . e($lic) . '</a></td><td>' . implode('</td><td>', array_map('e', $r)) . '</td></tr>'; }
+    foreach ($rows as $r) { $lic = array_shift($r); $r[2] = $r[2] === null ? '–' : ((int)$r[2] ? 'W' : 'M'); echo '<tr><td><a href="?p=athlete&l=' . rawurlencode((string)$lic) . '">' . e($lic) . '</a></td><td>' . implode('</td><td>', array_replace($cells = array_map('e', $r), [4 => club_logo((string)$r[3]) . $cells[4]])) . '</td></tr>'; }
     if (!$rows) echo ('<tr><td colspan="9" class="empty">' . t('Keine Einträge.') . '</td></tr>');
     echo ('</tbody></table></div><p class="info">' . t('Angezeigt werden maximal 300 Einträge – die Suche filtert die gesamte Liste.') . '</p>');
 }
@@ -1426,8 +1607,8 @@ if ($p === 'settings') {
        . '<label>' . t('Backup-Datei (.zip oder .sql)') . '<input type="file" name="backup" accept=".zip,.sql" required></label>'
        . '<label class="chk"><input type="checkbox" name="confirm" value="1" required> ' . t('Ja, die vorhandenen Daten sollen ersetzt werden') . '</label>'
        . '<button class="dng" onclick="return confirm(' . jsq('Backup jetzt einspielen und alle Plattform-Daten ersetzen?') . ')">' . t('Backup einspielen') . '</button></form></div></details>';
-    echo '<details class="sect"' . $so('source') . ('><summary>' . t('Quellcode (AGPLv3)') . '</summary><div class="sect-body"><form method="post" class="box stack" style="max-width:none">') . tf() . '<input type="hidden" name="a" value="set_source">'
-       . ('<p class="info">' . t('Die AGPL verlangt, dass alle Nutzer den Quellcode der laufenden Version erhalten können. Standard: Footer-Link „Quellcode“ lädt ein ZIP dieser Installation (ohne config.php und Uploads, benötigt die PHP-Erweiterung zip). Alternativ hier einen eigenen Link (z. B. Code-Repository) eintragen.') . '</p>')
+    echo '<details class="sect"' . $so('source') . ('><summary>' . t('Quellcode') . '</summary><div class="sect-body"><form method="post" class="box stack" style="max-width:none">') . tf() . '<input type="hidden" name="a" value="set_source">'
+       . ('<p class="info">' . t('Der Quellcode ist auf Anfrage erhältlich. Optional hier einen Link eintragen, auf den der Footer verweist (sonst führt er zum Impressum).') . '</p>')
        . ('<label>' . t('Eigener Quellcode-Link (optional)') . '<input type="url" name="source_url" value="') . e(setting('source_url')) . ('" placeholder="https://…"></label><button class="go">' . t('Speichern') . '</button></form>');
     echo '</div></details>';
 }
@@ -1460,7 +1641,7 @@ if ($p === 'stats') {
     $f = entry_filter_params($_GET);
     $f['q'] = $f['div'] = $f['cls'] = $f['st'] = $f['nw'] = $f['lc'] = '';
     $fq = entry_filter_query($f);
-    [$st, $opt, $sessions] = stats_data($ev, $f);
+    [$st, $opt, $sessions, $srows] = stats_data($ev, $f);
     $id = (int)$ev['id'];
     $isOem = $ev['kind'] === 'oem';
     $t = $st['total'];
@@ -1487,7 +1668,7 @@ if ($p === 'stats') {
     $payOptions = ('<option value="">' . t('alle') . '</option>');
     $payOptions .= '<option value="1"' . ($f['z'] === '1' ? ' selected' : '') . ('>' . t('nur bezahlt') . '</option>');
     $payOptions .= '<option value="0"' . ($f['z'] === '0' ? ' selected' : '') . ('>' . t('nur nicht bezahlt') . '</option>');
-    echo ('<h3>' . t('Statistik') . '</h3><div class="tbar"><a class="btn sm ghost" href="?p=entries&id=') . $id . ('">' . t('← Anmeldungen') . '</a> <a class="btn sm ghost" href="?p=statscsv&id=') . $id . ($fq !== '' ? '&' . $fq : '') . ('">' . t('Statistik als CSV') . '</a>');
+    echo ('<h3>' . t('Statistik') . '</h3><div class="tbar"><a class="btn sm ghost" href="?p=statscsv&id=') . $id . ($fq !== '' ? '&' . $fq : '') . ('">' . t('Statistik als CSV') . '</a>');
     if (can_cash($ev)) echo ' <a class="btn sm ghost" href="?p=mail&id=' . $id . ('">' . t('Rundmail') . '</a>');
     echo '</div>';
     echo '<form method="get" class="box filt"><input type="hidden" name="p" value="stats"><input type="hidden" name="id" value="' . $id . '">';
@@ -1510,6 +1691,15 @@ if ($p === 'stats') {
         echo '<td class="sn">' . $t['n'] . '</td><td class="sn">' . $t['paid'] . '</td><td class="sn">' . $t['open'] . '</td><td class="sn">' . $t['starter'] . '</td><td class="sn">' . $t['wait'] . '</td>';
         if ($isOem) echo '<td class="sn">' . $t['nw'] . ' / ' . $t['n'] . '</td>';
         echo '<td>' . $bar($t) . '</td></tr></tbody></table></div>';
+
+        [$xf, $sum] = extra_stats($ev, $srows);
+        if (fees_used($ev))
+            echo '<h4>' . t('Beträge') . '</h4><div class="box scroll"><table class="stat"><thead><tr><th class="sn">' . t('Gesamt') . '</th><th class="sn">' . t('bezahlt') . '</th><th class="sn">' . t('offen') . '</th></tr></thead><tbody><tr><td class="sn">' . money($sum['all'], lang()) . '</td><td class="sn">' . money($sum['paid'], lang()) . '</td><td class="sn">' . money($sum['open'], lang()) . '</td></tr></tbody></table></div>';
+        foreach ($xf as $label => $vals) {
+            echo '<h4>' . e($label) . '</h4><div class="box scroll"><table class="stat">' . $head(t('Auswahl')) . '<tbody>';
+            foreach ($vals as $v => $c) echo $row(e((string)$v), $c + ['open' => $c['n'] - $c['paid']]);
+            echo '</tbody></table></div>';
+        }
 
         // Je Durchgang / per session
         echo ('<h4>' . t('Je Durchgang') . '</h4><div class="box scroll"><table class="stat"><thead><tr><th>' . t('Durchgang') . '</th><th class="sn">' . t('Anmeldungen') . '</th><th class="sn">' . t('bezahlt') . '</th><th class="sn">' . t('nicht bezahlt') . '</th><th class="sn">' . t('Starter / Plätze') . '</th><th class="sn">' . t('Warteliste') . '</th></tr></thead><tbody>');
@@ -1580,7 +1770,7 @@ if ($p === 'mail') {
         $url = '?p=mail&id=' . $id . ($query !== '' ? '&' . $query : '');
         return '<a class="' . $class . '" href="' . $url . '">' . $label . '</a>';
     };
-    echo ('<h3>' . t('Rundmail') . '</h3><div class="tbar"><a class="btn sm ghost" href="?p=entries&id=') . $id . ('">' . t('← Anmeldungen') . '</a> <a class="btn sm ghost" href="?p=stats&id=') . $id . ('">' . t('Statistik') . '</a></div>');
+    echo ('<h3>' . t('Rundmail') . '</h3><div class="tbar"><a class="btn sm ghost" href="?p=stats&id=') . $id . ('">' . t('Statistik') . '</a></div>');
     if (empty(mail_cfg()['enabled'])) {
         echo ('<p class="msg err">' . t('Der E-Mail-Versand ist nicht aktiviert (Administrator: Einstellungen → Mailserver). Ohne Mailserver können keine Rundmails gesendet werden.') . '</p>');
     }
@@ -1607,7 +1797,7 @@ if ($p === 'mail') {
           <label><?= t('Subject') ?><input name="s_en" maxlength="200" value="<?= e($tp['en']['s'] ?? '') ?>"></label>
           <label><?= t('Text') ?><textarea name="b_en" rows="8"><?= e($tp['en']['b'] ?? '') ?></textarea></label>
         </details>
-        <p class="info"><?= t('Platzhalter (je Empfänger ersetzt): {vorname} {nachname} {name} {turnier} {durchgang} {verein} {lizenz} {bogenklasse} {altersklasse} {ref} {verwendungszweck} {zahlungsinfo} {paypal} {anmeldeschluss} {anmeldestart} {nenngeld} {organisation} (Groß-/Kleinschreibung egal).') ?><br>
+        <p class="info"><?= t('Platzhalter (je Empfänger ersetzt): {vorname} {nachname} {name} {turnier} {durchgang} {verein} {lizenz} {bogenklasse} {altersklasse} {ref} {verwendungszweck} {zahlungsinfo} {paypal} {anmeldeschluss} {anmeldestart} {nenngeld} {betrag} {organisation} (Groß-/Kleinschreibung egal).') ?><br>
           <?= t('Beispiel Zahlungserinnerung: „Hallo {vorname}, für „{turnier}“ ist noch keine Zahlung eingegangen. Nenngeld: {nenngeld}, Verwendungszweck: {verwendungszweck} {zahlungsinfo}“') ?></p>
         <label><input type="checkbox" name="dedupe" value="1"<?= ($dr['dedupe'] ?? true) ? ' checked' : '' ?>> <?= t('Pro E-Mail-Adresse nur eine Mail senden (Platzhalter beziehen sich dann auf die erste Anmeldung dieser Adresse)') ?></label>
         <label><input type="checkbox" name="copy" value="1"<?= ($dr['copy'] ?? true) ? ' checked' : '' ?>> <?= t('Kopie an mich senden') ?></label>

@@ -1,5 +1,5 @@
 <?php
-/* RevStand 20261225-v9 */
+/* RevStand 20270102-v10.3 */
 /* Aufräum-Skript: entfernt halb angelegte (oder beliebige) Turniere samt allen Daten aus der ianseo-Datenbank.
  * Ablauf: in den Ordner der Anmeldeplattform legen, im Backend als Administrator anmelden, dann ianseo_cleanup.php aufrufen.
  * Danach die Datei wieder löschen. Vorher ein Datenbank-Backup machen! */

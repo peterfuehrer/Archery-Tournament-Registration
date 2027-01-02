@@ -1,6 +1,6 @@
 TURNIER-ANMELDEPLATTFORM FÜR IANSEO
-RevStand 20261225-v9
-Copyright (C) 2026 Peter Führer - GNU AGPLv3, siehe LICENSE
+RevStand 20270102-v10.3
+Copyright (C) 2026 Peter Führer - MIT-Lizenz, siehe LICENSE
 
 Eigenständiges Projekt, nicht Teil von ianseo und nicht vom ianseo-Team betreut.
 
@@ -17,6 +17,9 @@ INHALT
 1 FUNKTIONEN
 - Einzelanmeldung, Mannschaftsanmeldung, ÖM/ÖSTM mit Nachweis
 - Starter- und Warteliste je Durchgang, automatisches Nachrücken
+- Händische Lizenzbestätigung vor der Übernahme nach ianseo
+- Rollstuhlplätze, Zusatzfelder mit Sonderkosten, Nenngeld je Altersklasse
+- Öffentliche Seite für Handy und Tablet
 - Übertragung nach ianseo
 - Lizenzprüfung über CSV-Stammdaten, externe SQL-Datenbank oder API
 - Bestätigungsmails, eigene Mailtexte, Rundmail
@@ -34,6 +37,7 @@ INHALT
 
 
 3 DATEIEN
+install.php          Installations-Assistent
 index.php            öffentliche Seite und Anmeldung
 admin.php            Backend
 lib.php              Kernfunktionen, Datenbankschema, ianseo-Zugriff, Mail
@@ -45,7 +49,7 @@ datenschutz.php      Datenschutzerklärung und Cookie-Tabelle
 lang_en.php          Englisch (öffentliche Seite)
 lang_admin_en.php    Englisch (Backend)
 style.css            Gestaltung
-source.php           Quellcode als ZIP (AGPL)
+source.php           Quellcode als ZIP (nur Administrator)
 diag.php             Diagnose
 ianseo_cleanup.php   Turniere aus ianseo löschen (nur bei Bedarf)
 qual.php             automatische ÖM/ÖSTM-Nachweisprüfung
@@ -53,7 +57,7 @@ htaccess.txt         am Server in .htaccess umbenennen
 user.ini             PHP-Einstellungen (am Server meist .user.ini)
 README.txt, HANDBUCH.md, LICENSE
 
-Nicht in diesem Paket: config.sample.php, install.php und der Ordner assets/
+Nicht in diesem Paket: config.sample.php und der Ordner assets/
 (Schriften, Länderflaggen unter assets/flags/<IOC>.svg, OSI-Logo).
 uploads/ wird für Logos und PDF-Dateien angelegt.
 
@@ -116,6 +120,11 @@ Warteliste: Jede Anmeldung beginnt dort. Starter wird, wer bezahlt hat (bei
 ÖM/ÖSTM zusätzlich Nachweis bestätigt) und Platz findet, in der Reihenfolge
 des Zahlungseingangs.
 
+Lizenz: "geprüft", "automatisch zugeordnet", "lizenzfrei" und "Ausland" sind
+bereit zur Übernahme. "nicht in Schützenliste", "Name/Verein/Geschlecht weicht
+ab", "Altersklasse nicht erlaubt" und eine fehlende Zuordnung bleiben auf der
+Warteliste, bis sie bestätigt sind (siehe 8).
+
 
 7 TURNIER EINRICHTEN
 1. Turnier mit Klassen und Durchgängen in ianseo anlegen.
@@ -139,6 +148,14 @@ Vorher CSV exportieren.
 8 VERWALTUNG DER ANMELDUNGEN
 - Suche und Filter: Durchgang, Klassen, Zahlung, Status, Nachweis
 - Als bezahlt markieren oder zurücksetzen
+- Spalte Lizenz: "Lizenz bestätigen" gibt zur Übernahme frei, die Bestätigung
+  kann zurückgenommen werden (dann wird aus ianseo entfernt, sofern noch keine
+  Ergebnisse vorliegen). Bei "Verein weicht ab" wahlweise "Verein übernehmen"
+  oder bestätigen. Bereits Übertragene bleiben auch nach neuem Listenimport.
+  Eine neue Lizenznummer hebt die Bestätigung auf.
+- ÖM/ÖSTM: Bestätigen Auswertung oder Administrator die Lizenz, wird ein
+  automatisch gefundener Nachweis mitbestätigt. Händische Angaben und
+  zurückgenommene Nachweise sind weiterhin einzeln zu bestätigen.
 - Nachweis bestätigen oder zurücknehmen (nur Auswertung und Administrator)
 - Bearbeiten, Verschieben, Löschen. Bei Ergebnissen in ianseo ist
   Verschieben und Löschen gesperrt.
@@ -153,9 +170,11 @@ Vorher CSV exportieren.
 
 9 LIZENZPRÜFUNG UND STAMMDATEN
 Genau eine Quelle ist aktiv: CSV, SQL oder API.
-CSV-Spalten: Lizenznummer; Vorname; Nachname; Vereinsnummer; Vereinsname;
-Bundeslandkürzel; Bundeslandname; Geschlecht (M/W, optional);
-Altersklassen (optional, z. B. "M,50M"; AK steht für M bzw. W).
+Schützen-CSV: Lizenznummer; Vorname; Nachname; Vereinsnummer;
+Geschlecht (M/W, optional); Altersklassen (optional, z. B. "M,50M"; AK steht
+für M bzw. W).
+Vereinsliste: Vereinsnummer; Vereinsname; Bundeslandkürzel; Status;
+Bundeslandname (optional). Vereinslogos als ZIP (Dateiname = Vereinsnummer).
 Trennzeichen ; , oder Tab. UTF-8 oder Windows-1252.
 Import: ergänzen oder komplett ersetzen.
 
@@ -200,7 +219,7 @@ E-Mail-Server, Quellcode-Link.
 - Cookies (Sitzung, Sprache) nur nach Zustimmung; kein Tracking
 - Lizenzabfrage je IP begrenzt (15 in 10 Minuten)
 - Impressum und Datenschutztext selbst hinterlegen und prüfen lassen
-- AGPL: Nutzern muss der Quellcode der laufenden Version angeboten werden
+- MIT-Lizenz; Quellcode auf Anfrage
 
 
 14 UPDATE, FEHLERSUCHE, EINSCHRÄNKUNGEN
@@ -225,6 +244,21 @@ EIGENE DATENBANK (optional)
 Die alten reg_-Tabellen bleiben in der ianseo-Datenbank und werden nicht mehr
 aktualisiert. Wird 'db_app' wieder entfernt, gilt deren alter Stand.
 
+Änderungen 20270102-v10.3
+- MIT-Lizenz; Footer "Quellcode auf Anfrage"
+- Turniercode in der Turnierübersicht des Backends
+- Lizenzabgleich entfernt nicht mehr gelistete Starter aus ianseo
+- Button "In ianseo übernehmen"; Grund der Warteliste bei allen Turnieren
+
+Änderungen 20270102-v10.1
+- Eigener SMTP-Server je Turnier (optional), mit Testmail und Rückfall auf den zentralen Server
+- Footer: eine Schriftgröße
+
+Änderungen 20261229-v10.0
+- Button "Lizenz bestätigen"; ungeklärte Lizenzen werden nicht übernommen
+- Öffentliche Seite für Handy und Tablet überarbeitet
+- Footer-Link heißt "Quellcode"; README und Handbuch aktualisiert
+
 Änderungen 20261225-v9
 - Backup einspielen, optionale eigene Datenbank, neue Datei backup.php
 
@@ -248,3 +282,9 @@ aktualisiert. Wird 'db_app' wieder entfernt, gilt deren alter Stand.
 Änderungen 20261223-v3
 - Mehrfachanmeldung bei anderer Bogen- oder Altersklasse
 - Verantwortliche als Dropdowns
+
+
+DANKE
+Besonderer Dank an Helmut Pöll für den fachlichen Input, die Überlegungen zu
+Usability und Optik und dafür, dass er während der Grundentwicklung Daten zur
+Verfügung gestellt hat. Ohne ihn wäre das System so nicht zustande gekommen.

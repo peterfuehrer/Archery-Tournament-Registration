@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – RevStand 20261225-v9.5 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – MIT-Lizenz, siehe LICENSE – RevStand 20270102-v10.3 */
 define('INSTALLING', true);
 require __DIR__ . '/lib.php';
 
@@ -136,10 +136,10 @@ if ($step === 1) {
     echo '</ul>' . ($block ? '<p class="msg err">' . e(t('Bitte zuerst die rot markierten Punkte beheben.')) . '</p>' : '') . '</div>';
     if (!$block) {
         $lt = is_file(__DIR__ . '/LICENSE') ? (string)file_get_contents(__DIR__ . '/LICENSE') : '';
-        echo '<div class="box"><h2>' . e(t('Lizenzbedingungen')) . '</h2><p>' . e(t('Diese Software steht unter der GNU Affero General Public License v3 (AGPLv3), einer von der Open Source Initiative (OSI) anerkannten Open-Source-Lizenz. Bitte die Lizenz lesen und zustimmen, bevor die Installation fortgesetzt wird.')) . '</p>'
-           . ($lt !== '' ? '<div class="licbox" tabindex="0"><pre>' . e($lt) . '</pre></div>' : '') . '<p><a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">' . e(t('Lizenztext online')) . '</a></p>'
+        echo '<div class="box"><h2>' . e(t('Lizenzbedingungen')) . '</h2><p>' . e(t('Diese Software steht unter der MIT-Lizenz, einer von der Open Source Initiative (OSI) anerkannten Open-Source-Lizenz. Bitte die Lizenz lesen und zustimmen, bevor die Installation fortgesetzt wird.')) . '</p>'
+           . ($lt !== '' ? '<div class="licbox" tabindex="0"><pre>' . e($lt) . '</pre></div>' : '') . '<p><a href="https://opensource.org/license/mit" target="_blank" rel="noopener">' . e(t('Lizenztext online')) . '</a></p>'
            . ($licOk ? '<p class="msg ok">' . e(t('Zustimmung zur Lizenz erteilt.')) . '</p><a class="btn" href="install.php?step=2">' . e(t('Weiter')) . '</a>'
-                     : '<form method="post">' . tf() . '<input type="hidden" name="a" value="license"><label class="chk"><input type="checkbox" name="agree" value="1" required> <span>' . e(t('Ich habe die GNU Affero General Public License v3 gelesen und stimme den Lizenzbedingungen zu.')) . '</span></label><p><button>' . e(t('Zustimmen und weiter')) . '</button></p></form>')
+                     : '<form method="post">' . tf() . '<input type="hidden" name="a" value="license"><label class="chk"><input type="checkbox" name="agree" value="1" required> <span>' . e(t('Ich habe die MIT-Lizenz gelesen und stimme den Lizenzbedingungen zu.')) . '</span></label><p><button>' . e(t('Zustimmen und weiter')) . '</button></p></form>')
            . '</div>';
     }
 } elseif ($step === 2) {

@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – RevStand 20261225-v9.5 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – MIT-Lizenz, siehe LICENSE – RevStand 20270102-v10.3 */
 // Automatische ÖM/ÖSTM-Nachweisprüfung gegen die importierten Teilnahmen (Tabelle reg_results).
 // Erfüllt: mindestens 3 Turniere in den 12 Monaten vor Turnierbeginn ODER irgendwann eine Teilnahme an einer Staatsmeisterschaft (ÖM oder ÖSTM).
 const QUAL_AUTO_BY = '(automatisch)';
@@ -100,7 +100,7 @@ function can_verify(array $ev): bool { return is_admin() || (role() === 'auswert
 // Alle offenen Nachweise eines Turniers erneut automatisch prüfen (z. B. nach einem neuen Import)
 function qual_recheck(array $ev): int {
     $n = 0;
-    foreach (q("SELECT * FROM reg_entries WHERE event_id=? AND qual_ok=0 AND lic_check IN ('ok','auto','verein') AND license<>'' AND qual_ok_by<>?", [$ev['id'], QUAL_REVOKED])->fetchAll() as $e) {
+    foreach (q("SELECT * FROM reg_entries WHERE event_id=? AND qual_ok=0 AND (lic_check IN ('ok','auto','verein') OR lic_ok=1) AND license<>'' AND qual_ok_by<>?", [$ev['id'], QUAL_REVOKED])->fetchAll() as $e) {
         $r = qual_lookup((string)$e['license'], $ev, (string)$e['division']);
         if (!$r['ok']) continue;
         $d = $r['data'];

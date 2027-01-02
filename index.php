@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – RevStand 20261225-v9.5 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – MIT-Lizenz, siehe LICENSE – RevStand 20270102-v10.5 */
 require __DIR__ . '/lib.php';
 $events = sort_events_by_date(q("SELECT * FROM reg_events WHERE published=1 ORDER BY id DESC")->fetchAll());
 $ev = null; $eid = (int)($_GET['e'] ?? 0);
@@ -117,6 +117,8 @@ if ($ev) {
                         null, '', '', '', '', '', $pf['club_code'], $pf['lic_check'], '', lang(), date('Y-m-d H:i:s'), $media, $pf['wheelchair'], $teamId, 0, '']);
                     $newId = (int)$pdo->lastInsertId();
                     extra_save($newId, $xv);
+                    $pf['amount'] = calc_amount($ev, $pf['class'], $i === 1 ? $xv : []); $team['p'][$i]['amount'] = $pf['amount'];
+                    amount_save($newId, $pf['amount']);
                     $refs[$i] = ref_code((int)$ev['id'], $newId);
                     $purposes[$i] = purpose_text($ev, $pf, $refs[$i]);
                     log_event('anmeldung', (int)$ev['id'], $newId, $pf['lastname'] . ' ' . $pf['firstname'] . ', Mannschaft ' . $team['name'] . ', ' . ($ses['name'] ?: 'Durchgang ' . $ses['no']) . ', ' . $pf['division'] . '/' . $pf['class'], 'Teilnehmer/in');
@@ -131,18 +133,20 @@ if ($ev) {
         if (!$err && $ses) {
             // Eine Bestätigung an die Kontaktadresse mit allen drei Verwendungszwecken / one confirmation to the contact address with all three payment references
             $first = $team['p'][1];
+            $total = array_sum(array_column($team['p'], 'amount'));
+            $first['amount'] = $total;
             [$ms, $mb] = mail_render($ev, 'reg', lang(), mail_vars($ev, $first, $ses, $refs[1], lang()));
             $extra = "\n\n" . t('Mannschaft') . ': ' . $team['name'] . "\n";
-            foreach ($team['p'] as $i => $pf) $extra .= $i . '. ' . $pf['lastname'] . ' ' . $pf['firstname'] . ' – ' . t('Verwendungszweck') . ': ' . $purposes[$i] . "\n";
-            send_mail($team['email'], $ms, $mb . $extra);
+            foreach ($team['p'] as $i => $pf) $extra .= $i . '. ' . $pf['lastname'] . ' ' . $pf['firstname'] . ' – ' . t('Verwendungszweck') . ': ' . $purposes[$i] . (fees_used($ev) ? ' – ' . money($pf['amount'], lang()) : '') . "\n";
+            send_mail($team['email'], $ms, $mb . $extra, null, (int)$ev['id']);
             if (event_orga_recipients($ev)) {
                 $body = "Neue Mannschaftsanmeldung zu \"{$ev['title']}\"\n\nMannschaft: {$team['name']}\nDurchgang: " . ($ses['name'] ?: $ses['no']) . "\nE-Mail: {$team['email']}\n\n";
                 foreach ($team['p'] as $i => $pf) $body .= $i . '. ' . $pf['lastname'] . ' ' . $pf['firstname'] . ', ' . $pf['club'] . ', Lizenz ' . $pf['license'] . ', ' . $pf['division'] . '/' . $pf['class'] . ' (' . $refs[$i] . ")\n";
                 notify_orga($ev, 'Neue Mannschaftsanmeldung: ' . $ev['title'], $body . "\nZahlung ist noch offen (Warteliste).");
             }
             $rows = [];
-            foreach ($team['p'] as $i => $pf) $rows[] = [$pf['lastname'] . ' ' . $pf['firstname'], $purposes[$i]];
-            $doneTeam = ['name' => $team['name'], 'rows' => $rows];
+            foreach ($team['p'] as $i => $pf) $rows[] = [$pf['lastname'] . ' ' . $pf['firstname'], $purposes[$i] . (fees_used($ev) ? ' – ' . money($pf['amount'], lang()) : '')];
+            $doneTeam = ['name' => $team['name'], 'rows' => $rows, 'total' => $total];
             unset($_POST['extra']);
             $team = null;
         }
@@ -152,7 +156,8 @@ if ($ev) {
         if (($_POST['website'] ?? '') !== '') exit;                              // Honeypot
         foreach (['firstname', 'lastname', 'dob', 'club', 'license', 'email', 'division', 'class', 'q1', 'q2', 'q3', 'qy', 'qe', 'note'] as $k) $f[$k] = trim((string)($_POST[$k] ?? ''));
         $f['sex'] = (int)($_POST['sex'] ?? -1); $f['sid'] = (int)($_POST['sid'] ?? 0); $f['qtype'] = (int)($_POST['qtype'] ?? 0);
-        $foreign = !empty($ev['allow_foreign']) && !empty($_POST['foreign']);                                     // Ausländer: keine österreichische Lizenzprüfung
+        $foreign = !empty($ev['allow_foreign']) && !empty($_POST['foreign']);
+        if (empty($ev['allow_nolic']) && empty($ev['allow_foreign']) && trim((string)($_POST['license'] ?? '')) === '') $err[] = t('Lizenznummer ist Pflicht.');                                     // Ausländer: keine österreichische Lizenzprüfung
         $f['country'] = $foreign ? strtoupper(trim((string)($_POST['country'] ?? ''))) : '';
         $f['club_sel'] = trim((string)($_POST['club_code'] ?? '')); $f['club_code'] = '';
         $f['wheelchair'] = !empty($_POST['wheelchair']) ? 1 : 0;                      // Rollstuhlfahrer:in – 2 Startplätze
@@ -203,14 +208,16 @@ if ($ev) {
             $newId = (int)db()->lastInsertId();
             $done = ref_code((int)$ev['id'], $newId);
             extra_save($newId, $xv); unset($_POST['extra']);
+            $f['amount'] = calc_amount($ev, $f['class'], $xv); amount_save($newId, $f['amount']); $doneAmount = $f['amount'];
             $note = mb_substr($f['note'], 0, 500);
             if ($note !== '') q("UPDATE reg_entries SET note=? WHERE id=?", [$note, $newId]);
             if ($qualAuto) q("UPDATE reg_entries SET qual_ok=1, qual_ok_at=?, qual_ok_by=? WHERE id=?", [date('Y-m-d H:i:s'), QUAL_AUTO_BY, $newId]);
+            if ($qualAuto) log_event('nachweis_ok', (int)$ev['id'], $newId, $f['lastname'] . ' ' . $f['firstname'] . ' – ' . qual_text($f), QUAL_AUTO_BY);
             log_event('anmeldung', (int)$ev['id'], $newId, $f['lastname'] . ' ' . $f['firstname'] . ', ' . ($ses['name'] ?: 'Durchgang ' . $ses['no']) . ', ' . $f['division'] . '/' . $f['class'] . ($f['club'] !== '' ? ', ' . $f['club'] : ''), 'Teilnehmer/in');
             $purpose = purpose_text($ev, $f, $done);
             $pp = paypal_url($ev);
             [$ms, $mb] = mail_render($ev, 'reg', lang(), mail_vars($ev, $f, $ses, $done, lang()));
-            send_mail($f['email'], $ms, $mb);
+            send_mail($f['email'], $ms, $mb, null, (int)$ev['id']);
             notify_orga($ev, 'Neue Anmeldung: ' . $ev['title'],
                 "Neue Anmeldung zu \"{$ev['title']}\" ($done)\n\n{$f['lastname']} {$f['firstname']}\nVerein: {$f['club']}" . ($f['country'] ? " ({$f['country']})" : '') . "\nLizenz: {$f['license']}\nBogenklasse/Altersklasse: {$f['division']} / {$f['class']}\nDurchgang: "
                 . ($ses['name'] ?: $ses['no']) . "\nE-Mail: {$f['email']}" . ($oem ? "\nNachweis: " . qual_text($f) . ($qualAuto ? ' (automatisch bestätigt)' : ' (händisch – bitte im Backend prüfen)') : '') . "" . ($note !== '' ? "\nAnmerkung: $note" : '') . ($xv ? "\n" . extra_text(['extra' => json_encode($xv)]) : '') . "\n\nZahlung ist noch offen (Warteliste).");
@@ -333,10 +340,10 @@ $divName = fn(string $d) => $opts['div'][$d] ?? $d;
 $allowed = fn(array $s) => implode(', ', array_map($divName, explode(',', $s['divisions'])));
 
 if ($done) {
-    $pp = paypal_url($ev);
+    $pp = paypal_url($ev, fees_used($ev) ? $doneAmount : null);
     echo '<section class="box ok"><h3>' . e(t('Anmeldung eingegangen')) . '</h3><p>' . e(t('Du stehst auf der Warteliste, bis die Zahlung verbucht ist. Erst danach rückst du in die Starterliste.')) . '</p>'
        . ($ev['kind'] === 'oem' ? '<p>' . e($qualAuto ? t('Dein Nachweis wurde automatisch bestätigt. Du rückst nach Zahlungseingang in die Starterliste, sofern Platz ist.') : t('Bei ÖM/ÖSTM prüft die Organisation zusätzlich deinen Nachweis (3 Turniere bzw. frühere ÖM/ÖSTM-Teilnahme). Erst wenn Zahlung und Nachweis bestätigt sind, rückst du in die Starterliste.')) . '</p>' : '')
-       . '<div class="kv"><span>' . e(t('Verwendungszweck')) . '</span><strong>' . e($purpose) . '</strong></div>' . ($ev['pay_info'] ? '<p>' . nl2br(e($ev['pay_info'])) . '</p>' : '')
+       . '<div class="kv"><span>' . e(t('Verwendungszweck')) . '</span><strong>' . e($purpose) . '</strong></div>' . (fees_used($ev) ? '<div class="kv"><span>' . e(t('Betrag')) . '</span><strong>' . e(money($doneAmount, lang())) . '</strong></div>' : '') . ($ev['pay_info'] ? '<p>' . nl2br(e($ev['pay_info'])) . '</p>' : '')
        . ($pp !== '' ? '<p><a class="btn" href="' . e($pp) . '" target="_blank" rel="noopener noreferrer">' . e(t('Alternativ: mit PayPal bezahlen')) . '</a></p><p class="hint">' . e(t('Externer Link zu PayPal. Bitte den Verwendungszweck in der PayPal-Nachricht angeben. Die Zahlung wird manuell bestätigt.')) . '</p>' : '')
        . '</section>';
 }
@@ -344,6 +351,7 @@ if ($doneTeam) {
     $pp = paypal_url($ev);
     echo '<section class="box ok"><h3>' . e(t('Mannschaftsanmeldung eingegangen')) . ' – ' . e($doneTeam['name']) . '</h3><p>' . e(t('Die Schützen stehen auf der Warteliste, bis die Zahlung je Schütze verbucht ist. Erst danach rücken sie in die Starterliste.')) . '</p>';
     foreach ($doneTeam['rows'] as $row) echo '<div class="kv"><span>' . e($row[0]) . '</span><strong>' . e($row[1]) . '</strong></div>';
+    if (fees_used($ev)) echo '<div class="kv"><span>' . e(t('Gesamtbetrag')) . '</span><strong>' . e(money($doneTeam['total'], lang())) . '</strong></div>';
     if ($ev['pay_info']) echo '<p>' . nl2br(e($ev['pay_info'])) . '</p>';
     if ($pp !== '') echo '<p><a class="btn" href="' . e($pp) . '" target="_blank" rel="noopener noreferrer">' . e(t('Alternativ: mit PayPal bezahlen')) . '</a></p>';
     echo '</section>';
@@ -357,7 +365,7 @@ else {
         team_form(['open' => (bool)$err, 'ev' => $ev, 'sessions' => $sessions, 'opts' => $opts, 'clubs' => $clubs, 'team' => $team, 'mediaReq' => $mediaReq, 'docLink' => doc_link($ev), 'autofill' => $autofill]);
     } else {
     $v = fn($k) => e($f[$k] ?? '');
-    $selCls = implode('', array_map(fn($id, $d) => '<option value="' . e($id) . '" data-sex="' . (int)($opts['clsex'][$id] ?? -1) . '"' . (($f['class'] ?? '') === (string)$id ? ' selected' : '') . '>' . e($id . ' – ' . $d) . '</option>', array_keys($opts['cls']), $opts['cls']));
+    $selCls = implode('', array_map(fn($id, $d) => '<option value="' . e($id) . '" data-sex="' . (int)($opts['clsex'][$id] ?? -1) . '"' . (($f['class'] ?? '') === (string)$id ? ' selected' : '') . '>' . e($id . ' – ' . $d . (fee_classes($ev) ? ' (' . money(class_fee($ev, (string)$id), lang()) . ')' : '')) . '</option>', array_keys($opts['cls']), $opts['cls']));
     $sel = fn(array $o, string $k) => implode('', array_map(fn($id, $d) => '<option value="' . e($id) . '"' . (($f[$k] ?? '') === (string)$id ? ' selected' : '') . '>' . e($id . ' – ' . $d) . '</option>', array_keys($o), $o));
     $cs = $f['club_sel'] ?? '';
     $docLink = doc_link($ev);
@@ -371,7 +379,7 @@ else {
           <?php if ($ev['allow_foreign']) { ?>
           <label class="wide chk"><input type="checkbox" name="foreign" id="foreign" value="1" <?= $foreign ? 'checked' : '' ?>> <?= e(t('Ausländische/r Schütze/in (keine österreichische Lizenz)')) ?></label>
           <?php } ?>
-          <div><label><?= e($ev['allow_nolic'] ? t('Lizenznummer') : t('Lizenznummer (optional)')) ?><input name="license" id="licin" maxlength="25" autocomplete="off" value="<?= $v('license') ?>"></label>
+          <div><label><?= e($ev['allow_nolic'] || !$ev['allow_foreign'] ? t('Lizenznummer') : t('Lizenznummer (optional)')) ?><input name="license" id="licin" style="max-width:22rem" maxlength="25" autocomplete="off"<?= !$ev['allow_nolic'] && !$ev['allow_foreign'] ? ' required' : '' ?> value="<?= $v('license') ?>"></label>
             <?php if ($autofill) { ?><p class="hint" id="lichint"><?= e(t('Lizenznummer eingeben – Name und Verein werden automatisch ergänzt.')) ?></p><?php } ?>
             <?php if ($ev['allow_nolic']) { ?><label class="chk"><input type="checkbox" name="nolic" id="nolic" value="1" <?= !empty($_POST['nolic']) ? 'checked' : '' ?>> <?= e(t('Keine Lizenz – Nummer wird automatisch vergeben (LL1, LL2, …)')) ?></label><?php } ?></div>
           <?php if ($ev['allow_foreign']) { ?>
@@ -460,10 +468,14 @@ else {
       var qh=q('qualhint');
       function lk(x){var b=q('qualbox');if(b)b.disabled=x;}
       if(fo)fo.addEventListener('change',function(){lk(false);});
-      function qc(){lk(false);var v=li.value.trim();if(!qh||!v||(fo&&fo.checked)||li.disabled)return;
+      var qi=['q1','q2','q3'].map(function(n){return document.querySelector('input[name='+n+']')});
+      function qr(){qi.forEach(function(e){if(e.dataset.auto){e.value='';delete e.dataset.auto;}e.style.display='';});}
+      function qc(){lk(false);qr();var v=li.value.trim();if(!qh||!v||(fo&&fo.checked)||li.disabled)return;
         var dv=document.querySelector('select[name=division]');
         fetch('lookup.php?qual=<?= (int)$ev['id'] ?>&lic='+encodeURIComponent(v)+'&div='+encodeURIComponent(dv?dv.value:'')+'&lang=<?= lang() ?>',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(r){
-          if(!r.msg)return;lk(!!r.ok);qh.textContent=r.msg;qh.className='hint'+(r.ok?' ok':'');
+          if(!r.msg)return;lk(!!r.ok);qr();
+          if(!r.ok&&r.list&&r.list.length){r.list.slice(0,2).forEach(function(n,i){qi[i].value=n;qi[i].dataset.auto='1';qi[i].style.display='none';});
+            if(!document.querySelector('input[name=qtype]:checked'))document.querySelector('input[name=qtype][value="1"]').checked=true;}qh.textContent=r.msg;qh.className='hint'+(r.ok?' ok':'');
           (r.list||[]).forEach(function(n){var s=document.createElement('span');s.style.display='block';s.textContent='✓ '+n;qh.appendChild(s);});}).catch(function(){});}
       var qd=document.querySelector('select[name=division]');if(qd)qd.addEventListener('change',qc);
       if(li.value)qc();
@@ -493,6 +505,7 @@ $sortKey = function (array $r, string $sort) use ($divPos, $clsPos): array {
     $name = [norm_name((string)$r['lastname']), norm_name((string)$r['firstname'])];
     return $sort === 'div' ? array_merge([$divPos[$r['division']] ?? 999, $clsPos[$r['class']] ?? 999], $name) : $name;
 };
+echo '<style>table.slist th,table.slist td{width:1%}table.slist .club{width:auto}table.slist .cl{display:flex;align-items:center}table.slist .cl img{flex:none}@media(min-width:800px){table.slist th,table.slist td:not(.club){white-space:nowrap}}</style>';
 foreach ($sessions as $s) {
     [$st, $wl, $cap] = lists((int)$s['id']);
     $sid = (int)$s['id'];
@@ -511,12 +524,13 @@ foreach ($sessions as $s) {
         echo '<div><h4>' . e($title) . ' (' . count($rows) . ')</h4>';
         if (!$rows) echo '<p class="empty">' . e(t('Noch niemand.')) . '</p>';
         else {
-            echo '<div class="scroll"><table><thead><tr><th>#</th><th>' . e(t('Name')) . '</th><th>' . e(t('Verein')) . '</th><th>' . e(t('Bogenkl.')) . '</th><th>' . e(t('Altersk.')) . '</th>' . ($isW ? '<th>' . e(t('Status')) . '</th>' : '') . '</tr></thead><tbody>';
+            echo '<div class="scroll"><table class="slist"><thead><tr><th>#</th><th>' . e(t('Name')) . '</th><th class="club">' . e(t('Verein')) . '</th><th>' . e(t('Bogenkl.')) . '</th><th>' . e(t('Altersk.')) . '</th>' . ($isW ? '<th>' . e(t('Status')) . '</th>' : '') . '</tr></thead><tbody>';
             foreach ($rows as $i => $r) {
                 $np = $ev['kind'] === 'oem' && empty($r['qual_ok']);
                 $why = $np ? ($r['paid'] ? t('Nachweis fehlt') : t('Zahlung und Nachweis offen')) : ($r['paid'] ? t('bezahlt, kein freier Platz') : t('Zahlung offen'));
-                echo '<tr><td>' . ($i + 1) . '</td><td>' . e($r['lastname'] . ' ' . $r['firstname']) . '</td><td>' . e($r['club'] . ($r['country'] !== '' ? ' (' . $r['country'] . ')' : '')) . '</td><td>' . e($r['division']) . '</td><td>' . e($r['class']) . '</td>'
-                . ($isW ? '<td><span class="tag ' . ($r['paid'] && !$np ? 'paid' : 'open') . '">' . e($why) . '</span></td>' : '') . '</tr>';
+                if ($r['paid'] && !$np && !lic_ready($r)) $why = t('Lizenzprüfung offen');
+                echo '<tr><td>' . ($i + 1) . '</td><td>' . e($r['lastname'] . ' ' . $r['firstname']) . '</td><td class="club"><span class="cl">' . club_logo((string)$r['club_code']) . '<span>' . e($r['club'] . ($r['country'] !== '' ? ' (' . $r['country'] . ')' : '')) . '</span></span></td><td>' . e($r['division']) . '</td><td>' . e($r['class']) . '</td>'
+                . ($isW ? '<td><span class="tag ' . ($r['paid'] && !$np && lic_ready($r) ? 'paid' : 'open') . '">' . e($why) . '</span></td>' : '') . '</tr>';
             }
             echo '</tbody></table></div>';
         }

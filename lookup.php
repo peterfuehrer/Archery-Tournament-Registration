@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – RevStand 20261225-v9.5 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – MIT-Lizenz, siehe LICENSE – RevStand 20270102-v10.5 */
 // Automatisches Ausfüllen: liefert zu einer Lizenznummer NUR Vorname, Nachname und Verein (nur wenn in den Einstellungen aktiviert; Abfragen sind je IP begrenzt).
 require __DIR__ . '/lib.php';
 header('Content-Type: application/json; charset=utf-8');
@@ -16,7 +16,7 @@ if (isset($_GET['qual'])) {
             $out['ok'] = $r['ok'];
             // Erfüllt über ÖM/ÖSTM: diese anzeigen, sonst die gefundenen Turniere (höchstens 3)
             $out['list'] = $r['ok'] && $r['data']['qtype'] === 2 ? ['ÖM/ÖSTM ' . $r['data']['qy'] . ': ' . $r['data']['qe']] : $r['found'];
-            $out['msg'] = $out['ok'] ? (athletes_available() && athlete_find($lic) ? t('Nachweis erfüllt – unten ist keine Eingabe nötig.') : t('Frühere Teilnahmen gefunden – keine Eingabe nötig, die Organisation prüft den Nachweis.')) : t('Kein automatischer Nachweis möglich – bitte unten eine Option ausfüllen.');
+            $out['msg'] = $out['ok'] ? (athletes_available() && athlete_find($lic) ? t('Nachweis erfüllt – unten ist keine Eingabe nötig.') : t('Frühere Teilnahmen gefunden – keine Eingabe nötig, die Organisation prüft den Nachweis.')) : ($r['found'] ? t('%d von 3 Turnieren gefunden – bitte nur die fehlenden eintragen.', count($r['found'])) : t('Kein automatischer Nachweis möglich – bitte unten eine Option ausfüllen.'));
         }
     }
     echo json_encode($out, JSON_UNESCAPED_UNICODE); exit;

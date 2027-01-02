@@ -1,4 +1,4 @@
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – RevStand 20261224-v6 + modern look */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – MIT-Lizenz, siehe LICENSE – RevStand 20270102-v10.3 */
 /* Fira Sans (SIL Open Font License 1.1, lokal ausgeliefert – keine externen Dienste) / Fira Sans (SIL OFL 1.1, self-hosted – no external services) */
 @font-face{font-family:"Fira Sans";font-style:normal;font-weight:400;font-display:swap;src:url("assets/fira-sans-latin-400-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:"Fira Sans";font-style:normal;font-weight:500;font-display:swap;src:url("assets/fira-sans-latin-500-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
@@ -417,7 +417,7 @@ a.btn.ghost:hover{background:#eaf6f7;border-color:var(--electric);color:var(--de
 :root{--font:"Fira Sans","Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
 body,input,select,textarea,button{font-family:var(--font)}
 body{font-size:16.5px;line-height:1.6}
-h2,h3,h4{font-weight:600;letter-spacing:-.005em}
+h2,h3,h4,h5{font-weight:600;letter-spacing:-.005em}
 h2{font-weight:700;letter-spacing:-.015em}
 th{font-weight:600;letter-spacing:.05em}
 label{font-weight:500;letter-spacing:0}
@@ -529,3 +529,136 @@ button.go:hover,button.submit:hover{background:#155c39;border-color:#155c39;colo
 fieldset:disabled input,fieldset:disabled label{opacity:.45;cursor:not-allowed}
 .xfrow[hidden]{display:none}
 .xfrow{margin-bottom:.6rem}
+
+/* ===== Entries: kompakte Tabellenansicht ===== */
+
+/* Tabelle */
+table.entries {
+    width: 100%;
+    table-layout: auto;
+}
+
+/* Zellen und Überschriften */
+table.entries th,
+table.entries td {
+    padding: .3rem .4rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    vertical-align: middle;
+}
+
+/* Überschriften dürfen umbrechen */
+table.entries thead th {
+    white-space: normal;
+    line-height: 1.25;
+}
+
+/* Eingabefelder und Dropdowns */
+table.entries input,
+table.entries select {
+    max-width: 100%;
+    min-width: 0;
+    padding: .3rem .4rem;
+}
+
+/* Aktionsspalte: nur so breit wie erforderlich */
+table.entries th:last-child,
+table.entries td:last-child {
+    width: 1%;
+    min-width: 100px;
+    white-space: nowrap;
+}
+
+/* Bearbeiten- und Löschen-Buttons */
+table.entries td:last-child button,
+table.entries td:last-child .btn {
+    display: flex;
+    width: 100%;
+    min-width: 90px;
+    max-width: 110px;
+    white-space: normal;
+    text-align: center;
+    justify-content: center;
+    padding: .35rem .4rem;
+    line-height: 1.2;
+    margin-bottom: .2rem;
+}
+
+/* Formulare in der Aktionsspalte */
+table.entries td:last-child form {
+    margin: 0;
+}
+
+/* Kleinere Bildschirme */
+@media(max-width: 700px) {
+    table.entries th,
+    table.entries td {
+        padding: .25rem .3rem;
+    }
+}
+/* Entries: Nachweis-Spalte kompakter */
+table.entries th:nth-child(7),
+table.entries td:nth-child(7) {
+    width: 150px;
+    max-width: 150px;
+    min-width: 100px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* Nachweis-Button an die Spaltenbreite anpassen */
+table.entries td:nth-child(7) button,
+table.entries td:nth-child(7) .btn {
+    max-width: 100%;
+    white-space: normal;
+    padding: .3rem .4rem;
+    line-height: 1.25;
+}
+/* Entries: Zahlungsschaltfläche maximal zweizeilig */
+table.entries th:nth-child(10),
+table.entries td:nth-child(10) {
+    min-width: 125px;
+    width: 125px;
+    white-space: normal;
+}
+
+table.entries td:nth-child(10) button,
+table.entries td:nth-child(10) .btn {
+    width: 100%;
+    max-width: 125px;
+    white-space: normal;
+    line-height: 1.25;
+    padding: .3rem .4rem;
+    text-align: center;
+    justify-content: center;
+}
+/* ===== Öffentliche Seite: Handy und Tablet / public pages: phone and tablet ===== */
+.two>div{min-width:0}
+@media(max-width:1100px){.two{grid-template-columns:minmax(0,1fr)}}
+@media(pointer:coarse){input,select,textarea{font-size:16px;min-height:2.75rem}input[type=checkbox],input[type=radio]{min-height:0;width:1.35rem;height:1.35rem}.lang a{padding:8px}.foot-nav a,.topnav a{padding-top:.6rem;padding-bottom:.6rem}}
+@media(max-width:640px){
+  .top-in{padding:.5rem .75rem;gap:.4rem}.brand{flex:1 1 0;min-width:0}.logo{max-width:100%;max-height:48px}
+  .topnav{order:3;flex-basis:100%}
+  main{padding:.6rem}.evlogo{max-height:80px}
+  .evhead dl{grid-template-columns:minmax(0,1fr)}
+  details.regbox>form{padding:0 .35rem .5rem}.sec{padding:.7rem}.sec>h3{margin:-.7rem -.7rem .7rem}
+  /* Starter- und Warteliste als Zeilenblöcke statt Tabelle */
+  main table.slist,main table.slist tbody{display:block}
+  main table.slist thead{display:none}
+  main table.slist tr{display:grid;grid-template-columns:2rem auto auto minmax(0,1fr);gap:.1rem .6rem;padding:.45rem .5rem;border-bottom:1px solid #c9d3d9}
+  main table.slist td{width:auto;border:0;padding:0;min-width:0}
+  main table.slist td:nth-child(1){grid-column:1;grid-row:1/span 4;color:var(--mut)}
+  main table.slist td:nth-child(2){grid-column:2/-1;font-weight:500}
+  main table.slist td:nth-child(3){grid-column:2/-1;overflow-wrap:anywhere}
+  main table.slist td:nth-child(4){grid-column:2}
+  main table.slist td:nth-child(5){grid-column:3}
+  main table.slist td:nth-child(6){grid-column:2/-1}
+}
+/* Footer: eine Schriftgröße */
+.foot, .foot * { font-size: 11px !important; }
+
+
+/* Überschrift h5: 2 px kleiner als h4 */
+h5 {
+    font-size: calc(1.15rem - 2px);
+}

@@ -1,5 +1,5 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – RevStand 20261225-v9 */
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – MIT-Lizenz, siehe LICENSE – RevStand 20270102-v10.3 */
 // Datensicherung, Wiederherstellung und Umzug in eine eigene Datenbank. Nur Funktionen.
 const BACKUP_SKIP = ['reg_ratelimit', 'reg_api_cache', 'reg_pwreset'];          // nur Zwischendaten
 
@@ -76,7 +76,7 @@ function restore_backup(string $path): array {
     if ($zip) {
         if (!is_dir(__DIR__ . '/uploads')) mkdir(__DIR__ . '/uploads', 0755, true);
         for ($i = 0; $i < $zip->numFiles; $i++) {
-            if (!preg_match('~^uploads/((logo|pdf)-[0-9a-f]{16}\.(pdf|png|jpg|webp))$~', (string)$zip->getNameIndex($i), $m)) continue;
+            if (!preg_match('~^uploads/((logo|pdf)-[0-9a-f]{16}\.(pdf|png|jpg|webp)|club-[0-9A-Za-z]{1,20}\.(png|jpg))$~', (string)$zip->getNameIndex($i), $m)) continue;
             if (file_put_contents(__DIR__ . '/uploads/' . $m[1], (string)$zip->getFromIndex($i)) !== false) $files++;
         }
     }

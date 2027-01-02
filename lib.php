@@ -1,16 +1,12 @@
 <?php
 /*
- * Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – RevStand 20261225-v9.5
+ * Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – RevStand 20270102-v10.3
  *
- * This program is free software: you can redistribute it and/or modify it under the terms of the
- * GNU Affero General Public License as published by the Free Software Foundation, either version 3
- * of the License, or (at your option) any later version. It is released under the GNU AGPLv3, an
- * OSI-approved open source license (https://opensource.org/license/agpl-v3), and meets the
- * Open Source Definition. See the file LICENSE. / Veröffentlicht unter der GNU AGPLv3 (OSI-konform).
+ * Released under the MIT License, see the file LICENSE. / Veröffentlicht unter der MIT-Lizenz.
  */
 declare(strict_types=1);
 // Copyright (C) 2026 Peter Führer – nur als Vermerk im Quelltext, wird nicht auf den Seiten angezeigt.
-const APP_VERSION = '20261225-v9.5';
+const APP_VERSION = '20270102-v10.3';
 require_once __DIR__ . '/qual.php';   // ÖM/ÖSTM-Nachweis
 require_once __DIR__ . '/backup.php'; // Sicherung, Wiederherstellung, eigene Datenbank
 // Konfiguration (enthält die Datenbank-Zugangsdaten): bevorzugt außerhalb des Web-Ordners, sonst config.php im Plattform-Ordner
@@ -106,7 +102,7 @@ function fmt_date($d): string {
 }
 
 // ---- Schema (Updates laufen automatisch) -----------------------------------
-function schema_marker(): string { global $CFG; return sys_get_temp_dir() . '/atr_schema27_' . substr(md5(__DIR__ . json_encode([$CFG['db'] ?? [], $CFG['db_app'] ?? []])), 0, 16); }
+function schema_marker(): string { global $CFG; return sys_get_temp_dir() . '/atr_schema31_' . substr(md5(__DIR__ . json_encode([$CFG['db'] ?? [], $CFG['db_app'] ?? []])), 0, 16); }
 function ensure_schema(): void {
     if (($_SESSION['schema_v'] ?? '') === schema_marker() || (!COOKIES_OK && is_file(schema_marker()))) return;
     try {
@@ -172,7 +168,14 @@ function ensure_schema(): void {
             ['reg_entries', 'note', "VARCHAR(500) NOT NULL DEFAULT ''"],
             ['reg_events', 'extra_fields', "TEXT NULL"],
             ['reg_entries', 'extra', "TEXT NULL"],
+            ['reg_clubs', 'status', "VARCHAR(20) NOT NULL DEFAULT ''"],
+            ['reg_events', 'created_by', "INT NULL"],
+            ['reg_events', 'fee_class', "TEXT NULL"],            // Nenngeld je Altersklasse
+            ['reg_entries', 'amount', "DECIMAL(8,2) NULL"],      // Betrag zum Zeitpunkt der Anmeldung
             ['reg_entries', 'wheelchair', "TINYINT NOT NULL DEFAULT 0"],   // Rollstuhlfahrer:in – Häkchen in ianseo (EnWChair) und 2 Startplätze
+            ['reg_entries', 'lic_ok', "TINYINT NOT NULL DEFAULT 0"],   // Lizenz händisch bestätigt
+            ['reg_entries', 'lic_ok_at', "DATETIME NULL"],
+            ['reg_entries', 'lic_ok_by', "VARCHAR(80) NOT NULL DEFAULT ''"],
         ];
         $hadQ = (bool)$db->query("SHOW COLUMNS FROM `reg_entries` LIKE 'qual_ok'")->fetch();
         foreach ($add as [$t, $c, $def])
@@ -293,12 +296,12 @@ function page_foot(): void {
     $pub = is_public_page();
     $osiFile = ''; foreach (['osi-approved-license.svg', 'osi-approved-license.png'] as $f) if (is_file(__DIR__ . '/assets/' . $f)) { $osiFile = $f; break; }
     $osi = $osiFile !== '' ? '<a class="gplink" href="https://opensource.org/" target="_blank" rel="noopener" title="Open Source Initiative"><img src="assets/' . $osiFile . '" alt="OSI Approved License" height="51"></a>' : '';   // nur wenn die Logo-Datei vorhanden ist
-    $src = setting('source_url') !== '' ? setting('source_url') : (is_file(__DIR__ . '/source.php') ? 'source.php' : '');
+    $src = setting('source_url');
     echo '</main><footer class="foot"><div class="foot-in"><div class="foot-l"><p class="custom">' . e(t('Custom Tool: Diese Anmeldeplattform ist ein eigenständiges Projekt und hat nichts mit dem ianseo-Team zu tun.')) . '</p><span class="ver">Version ' . APP_VERSION . (defined('ADMIN_VERSION') ? ' · admin.php ' . ADMIN_VERSION : '') . '</span>'
        . '<nav class="foot-nav"><a href="impressum.php">' . e(t('Impressum')) . '</a><a href="datenschutz.php">' . e(t('Datenschutzerklärung')) . '</a>'
-       . ($pub ? '<a href="#" id="cookie-open">' . e(t('Cookie-Einstellungen')) . '</a>' : '') . ($src !== '' ? '<a href="' . e($src) . '">' . e(t('Quellcode (GitHub)')) . '</a>' : '') . '</nav></div>'
+       . ($pub ? '<a href="#" id="cookie-open">' . e(t('Cookie-Einstellungen')) . '</a>' : '') . '<a href="' . e($src !== '' ? $src : 'impressum.php') . '">' . e(t('Quellcode auf Anfrage')) . '</a>' . '</nav></div>'
        . '<div class="foot-r">' . ($osi !== '' ? '<div class="lic-logos">' . $osi . '</div>' : '')
-       . '<p class="lic-line"><a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener license" title="GNU AGPLv3">' . e(t('Veröffentlicht unter der GNU AGPLv3')) . '</a></p>'
+       . '<p class="lic-line"><a href="https://opensource.org/license/mit" target="_blank" rel="noopener license" title="MIT License">' . e(t('Veröffentlicht unter der MIT-Lizenz')) . '</a></p>'
        . ($osi !== '' ? '<p class="tm">' . e(t('OSI Approved License® – Das OSI-Logo ist eine Marke der Open Source Initiative. Dieses Projekt ist nicht mit der OSI verbunden und wird von ihr nicht unterstützt.')) . '</p>' : '') . '</div></div></footer>';
     if ($pub) {
         echo '<div id="cookiebar" class="cookiebar" role="dialog" aria-modal="false" aria-labelledby="cb-t" hidden><div class="cookiebar-in"><div class="cb-text"><strong id="cb-t">' . e(t('Cookies und Datenschutz')) . '</strong>'
@@ -608,11 +611,11 @@ function rate_limit(string $key, int $max, int $window, bool $perIp = true): boo
     return true;
 }
 // PayPal.Me-Link (optional, ohne Skripte/Cookies – nur ein Link)
-function paypal_url(array $ev): string {
+function paypal_url(array $ev, ?float $amount = null): string {
     $h = trim((string)($ev['paypal_me'] ?? '')); if ($h === '') return '';
     $h = trim((string)preg_replace('~^(https?://)?(www\.)?paypal\.me/~i', '', $h), '/');
     if (!preg_match('/^[A-Za-z0-9._-]{1,60}$/', $h)) return '';
-    $fee = str_replace(',', '.', (string)preg_replace('/[^0-9.,]/', '', (string)($ev['fee'] ?? '')));
+    $fee = $amount !== null ? (string)$amount : str_replace(',', '.', (string)preg_replace('/[^0-9.,]/', '', (string)($ev['fee'] ?? '')));
     return 'https://www.paypal.me/' . $h . (is_numeric($fee) && (float)$fee > 0 ? '/' . number_format((float)$fee, 2, '.', '') . 'EUR' : '');
 }
 
@@ -643,32 +646,45 @@ function extra_defs(array $ev): array {
     foreach (preg_split('/\R/u', (string)($ev['extra_fields'] ?? '')) ?: [] as $line) {
         $line = trim($line); $req = str_ends_with($line, '*'); $line = rtrim($line, '* ');
         [$label, $opts] = array_pad(explode(':', $line, 2), 2, '');
+        $dep = str_starts_with($label, '>'); $label = ltrim($label, '> ');     // ">" = nur sichtbar, wenn das Feld davor "Ja" ist
         if (trim($label) === '') continue;
-        $out[] = [trim($label), array_values(array_filter(array_map('trim', explode('|', $opts)), fn($o) => $o !== '')), $req];
+        $names = []; $price = [];                                   // Auswahl mit Sonderkosten: "Schnitzel=12.50"
+        foreach (array_filter(array_map('trim', explode('|', $opts)), fn($o) => $o !== '') as $o) {
+            if (preg_match('/^=\s*(\d+(?:[.,]\d{1,2})?)$/', $o, $m)) { $price['*'] = (float)str_replace(',', '.', $m[1]); continue; }   // Preis für Freitextfeld
+            if (preg_match('/^(.*?)\s*=\s*(\d+(?:[.,]\d{1,2})?)\s*€?$/u', $o, $m) && $m[1] !== '') { $o = $m[1]; $price[$o] = (float)str_replace(',', '.', $m[2]); }
+            $names[] = $o;
+        }
+        $out[] = [trim($label), $names, $req, $price, $dep && $out];
     }
     return array_slice($out, 0, 10);
 }
 function extra_inputs(array $ev, array $val, bool $public = true): string {
     $h = '';
-    foreach (extra_defs($ev) as $i => [$label, $opts, $req]) {
-        $v = is_string($val[$i] ?? null) ? $val[$i] : ''; $r = $req && $public ? ' required' : '';
-        $h .= '<label class="wide">' . e($label) . ($req ? ' *' : '');
+    foreach (extra_defs($ev) as $i => [$label, $opts, $req, $price, $dep]) {
+        $v = is_string($val[$i] ?? null) ? $val[$i] : ''; $r = $req && $public && !$dep ? ' required' : '';
+        $h .= '<label class="wide"' . ($dep ? ' data-dep="' . ($i - 1) . '" data-req="' . (int)($req && $public) . '"' : '') . '>' . e($label) . ($req ? ' *' : '');
         if ($opts) {
             $h .= '<select name="extra[' . $i . ']"' . $r . '><option value="">–</option>';
-            foreach ($opts as $o) $h .= '<option value="' . e($o) . '"' . ($v === $o ? ' selected' : '') . '>' . e($o) . '</option>';
+            foreach ($opts as $o) $h .= '<option value="' . e($o) . '"' . ($v === $o ? ' selected' : '') . '>' . e($o . (isset($price[$o]) ? ' (+' . money($price[$o], lang()) . ')' : '')) . '</option>';
             $h .= '</select>';
-        } else $h .= '<input name="extra[' . $i . ']" maxlength="200" value="' . e($v) . '"' . $r . '>';
+        } else $h .= (isset($price['*']) ? ' (+' . money($price['*'], lang()) . ')' : '') . '<input name="extra[' . $i . ']" maxlength="200" value="' . e($v) . '"' . $r . '>';
         $h .= '</label>';
     }
+    if (array_filter(array_column(extra_defs($ev), 4)))
+        $h .= '<script>document.querySelectorAll("[data-dep]").forEach(function(l){var s=document.querySelector(\'[name="extra[\'+l.dataset.dep+\']"]\'),f=l.querySelector("input,select");if(!s||!f)return;'
+            . 'function u(){var on=/^(ja|yes)$/i.test(s.value);l.style.display=on?"":"none";f.required=on&&l.dataset.req==="1";if(!on)f.value="";}s.addEventListener("change",u);u();});</script>';
     return $h;
 }
 function extra_read(array $ev, $post, array &$err): array {
     $out = [];
-    foreach (extra_defs($ev) as $i => [$label, $opts, $req]) {
+    $prev = '';
+    foreach (extra_defs($ev) as $i => [$label, $opts, $req, , $dep]) {
         $v = is_array($post) && is_string($post[$i] ?? null) ? mb_substr(trim($post[$i]), 0, 200) : '';
         if ($opts && !in_array($v, $opts, true)) $v = '';
-        if ($req && $v === '') $err[] = t('Bitte ausfüllen: %s', $label);
-        $out[$label] = $v;
+        $hidden = $dep && !in_array(mb_strtolower($prev), ['ja', 'yes'], true);
+        if ($hidden) $v = '';
+        if ($req && !$hidden && $v === '') $err[] = t('Bitte ausfüllen: %s', $label);
+        $out[$label] = $prev = $v;
     }
     return $out;
 }
@@ -679,6 +695,38 @@ function extra_text(array $r): string {
     return implode('; ', $p);
 }
 function extra_save(int $id, array $v): void { if ($v) q("UPDATE reg_entries SET extra=? WHERE id=?", [json_encode($v, JSON_UNESCAPED_UNICODE), $id]); }
+// ---- Nenngeld je Altersklasse und Sonderkosten ----
+function money(float $v, string $lang = 'de'): string { return $lang === 'en' ? '€' . number_format($v, 2, '.', ',') : number_format($v, 2, ',', '.') . ' €'; }
+function fee_num($s): ?float { $s = str_replace(',', '.', (string)preg_replace('/[^0-9.,]/', '', (string)$s)); return is_numeric($s) ? (float)$s : null; }
+function fee_classes(array $ev): array { return json_decode((string)($ev['fee_class'] ?? ''), true) ?: []; }
+function fees_used(array $ev): bool {
+    if (fee_num($ev['fee'] ?? '') !== null || fee_classes($ev)) return true;
+    foreach (extra_defs($ev) as $d) if ($d[3]) return true;
+    return false;
+}
+function class_fee(array $ev, string $class): float { return (float)(fee_classes($ev)[$class] ?? fee_num($ev['fee'] ?? '') ?? 0); }
+function calc_amount(array $ev, string $class, array $vals): float {
+    $sum = class_fee($ev, $class);
+    foreach (extra_defs($ev) as [$label, $opts, , $price]) {
+        $v = (string)($vals[$label] ?? '');
+        if ($v !== '') $sum += $price[$opts ? $v : '*'] ?? 0;          // Freitext: Preis, sobald etwas eingetragen ist
+    }
+    return round($sum, 2);
+}
+// Sonderangaben gelten bei Mannschaften nur einmal (erster Schütze der Mannschaft)
+function extra_counts(array $r): bool {
+    static $first = [];
+    $t = (int)($r['team_id'] ?? 0);
+    if (!$t) return true;
+    $first[$t] ??= (int)q("SELECT MIN(id) FROM reg_entries WHERE team_id=?", [$t])->fetchColumn();
+    return (int)$r['id'] === $first[$t];
+}
+function entry_amount(array $ev, array $r): float {
+    if (isset($r['amount'])) return (float)$r['amount'];
+    return calc_amount($ev, (string)($r['class'] ?? ''), extra_counts($r) ? extra_vals($r) : []);
+}
+function amount_save(int $id, float $v): void { q("UPDATE reg_entries SET amount=? WHERE id=?", [$v, $id]); }
+
 function qual_text(array $r): string {
     if ((int)($r['qtype'] ?? 0) === 3) return ($r['qe'] ?? '') !== '' ? 'Ausnahme/Sonderregelung: ' . $r['qe'] : 'wird nachgereicht';
     if ((int)($r['qtype'] ?? 0) === 1) return '3 Turniere: ' . implode('; ', array_filter([$r['q1'], $r['q2'], $r['q3']]));
@@ -689,7 +737,7 @@ function qual_text(array $r): string {
 // ---- Protokoll der Anmeldungen (Backend -> Protokoll) -------------------------------------------------
 const LOG_ACTIONS = ['anmeldung' => 'Neue Anmeldung', 'bezahlt' => 'Als bezahlt markiert', 'zurueck' => 'Zahlung zurückgesetzt', 'bearbeitet' => 'Anmeldung bearbeitet', 'verschoben' => 'Durchgang gewechselt',
     'geloescht' => 'Anmeldung gelöscht', 'import' => 'Import', 'ianseo_neu' => 'Nach ianseo übertragen', 'ianseo_entfernt' => 'Aus ianseo entfernt', 'abgleich' => 'Lizenzabgleich',
-    'turnier_auf' => 'Turnier geöffnet', 'backup' => 'Backup heruntergeladen', 'restore' => 'Backup eingespielt', 'turnier_zu' => 'Turnier geschlossen', 'durchgang_auf' => 'Durchgang geöffnet', 'durchgang_zu' => 'Durchgang geschlossen', 'turnier_geloescht' => 'Turnier entfernt', 'rundmail' => 'Rundmail gesendet', 'nachweis_ok' => 'Nachweis bestätigt', 'nachweis_zurueck' => 'Nachweis zurückgenommen', 'verein_uebernommen' => 'Verein aus Schützenliste übernommen'];
+    'turnier_auf' => 'Turnier geöffnet', 'backup' => 'Backup heruntergeladen', 'restore' => 'Backup eingespielt', 'turnier_zu' => 'Turnier geschlossen', 'durchgang_auf' => 'Durchgang geöffnet', 'durchgang_zu' => 'Durchgang geschlossen', 'turnier_geloescht' => 'Turnier entfernt', 'rundmail' => 'Rundmail gesendet', 'nachweis_ok' => 'Nachweis bestätigt', 'nachweis_zurueck' => 'Nachweis zurückgenommen', 'lizenz_ok' => 'Lizenz bestätigt', 'lizenz_zurueck' => 'Lizenz zurückgehalten', 'verein_uebernommen' => 'Verein aus Schützenliste übernommen'];
 function log_event(string $action, ?int $eventId = null, ?int $entryId = null, string $details = '', ?string $actor = null): void {
     try {
         q("INSERT INTO reg_log (ts,event_id,entry_id,user_id,actor,action,details) VALUES (?,?,?,?,?,?,?)",
@@ -779,12 +827,34 @@ function imap_save_sent(array $c, string $raw): void {
     try { $run('LOGOUT'); } catch (Throwable $x) {}
     fclose($fp);
 }
+// ---- Eigener SMTP-Server je Turnier / own SMTP server per tournament -------------------------------
+function event_mail_cfg(int $eid): array {
+    $c = json_decode(setting('mail_event_' . $eid), true);
+    if (!is_array($c) || empty($c['host'])) return [];
+    $c['pass'] = dec((string)($c['pass'] ?? ''));
+    return $c;
+}
+function event_smtp_send(array $c, string $to, string $subject, string $body, string $reply = ''): void {
+    $name = str_replace(["\r", "\n"], '', (string)($c['from_name'] ?? ''));
+    smtp_send($c, (string)$c['from'], $to, mail_build((string)$c['from'], $name, $to, $subject, $body, $reply));
+}
+
 // Rückgabe: null = ok, sonst Fehlertext. driver 'smtp' (optional mit Rückfall auf mail()) oder 'mail'.
-function send_mail(string $to, string $subject, string $body, ?string $replyTo = null): ?string {
+function send_mail(string $to, string $subject, string $body, ?string $replyTo = null, int $eventId = 0): ?string {
     $m = mail_cfg();
     if (!empty($GLOBALS['no_mail'])) return null;                       // z. B. während eines Imports
-    if (empty($m['enabled'])) return t('E-Mail-Versand ist nicht aktiviert (Einstellungen → Mailserver).');
     if (!filter_var($to, FILTER_VALIDATE_EMAIL)) return t('Ungültige Empfängeradresse.');
+    $own = $eventId ? event_mail_cfg($eventId) : [];
+    $ownError = null;
+    if ($own) {
+        try { event_smtp_send($own, $to, $subject, $body, (string)$replyTo); return null; }
+        catch (Throwable $x) { $ownError = $x->getMessage(); error_log('[anmeldung] SMTP Turnier ' . $eventId . ': ' . $ownError); }
+    }
+    if (empty($m['enabled'])) return $ownError ?? t('E-Mail-Versand ist nicht aktiviert (Einstellungen → Mailserver).');
+    if ($ownError !== null) {                                            // Rückfall auf den zentralen Server
+        $err = send_mail($to, $subject, $body, $replyTo);
+        return $err ?? t('Mail gesendet, aber über den zentralen Server, weil der Turnier-Server fehlschlug: %s', $ownError);
+    }
     $from = (string)($m['from'] ?? ''); $name = str_replace(["\r", "\n"], '', (string)($m['from_name'] ?? ''));
     $note = null;
     if (($m['driver'] ?? 'mail') === 'smtp') {
@@ -874,11 +944,12 @@ function fill_vars(string $tpl, array $vars): string {
 }
 function mail_vars(array $ev, array $e, array $s, string $ref, string $lang): array {
     $o = owner_of($ev);
+    $used = fees_used($ev); $sum = $used ? entry_amount($ev, $e) : null;
     return ['vorname' => (string)$e['firstname'], 'nachname' => (string)$e['lastname'], 'name' => $e['firstname'] . ' ' . $e['lastname'], 'turnier' => (string)$ev['title'],
         'durchgang' => (string)(($s['name'] ?? '') !== '' ? $s['name'] : tl($lang, 'Durchgang') . ' ' . ($s['no'] ?? '')), 'ref' => $ref, 'verwendungszweck' => purpose_text($ev, $e, $ref),
-        'zahlungsinfo' => (string)($ev['pay_info'] ?? ''), 'paypal' => paypal_url($ev), 'verein' => (string)($e['club'] ?? ''), 'lizenz' => (string)($e['license'] ?? ''),
+        'zahlungsinfo' => (string)($ev['pay_info'] ?? ''), 'paypal' => paypal_url($ev, $sum), 'betrag' => $used ? money($sum, $lang) : '', 'verein' => (string)($e['club'] ?? ''), 'lizenz' => (string)($e['license'] ?? ''),
         'bogenklasse' => (string)($e['division'] ?? ''), 'altersklasse' => (string)($e['class'] ?? ''), 'anmeldeschluss' => fmt_date($ev['deadline'] ?? ''),
-        'anmeldestart' => fmt_date($ev['reg_start'] ?? ''), 'nenngeld' => fee_text($ev, $lang),
+        'anmeldestart' => fmt_date($ev['reg_start'] ?? ''), 'nenngeld' => $used ? money($sum, $lang) : fee_text($ev, $lang),
         'organisation' => $o ? trim(($o['fullname'] !== '' ? $o['fullname'] : $o['username']) . ($o['email'] !== '' ? ' <' . $o['email'] . '>' : '')) : ''];
 }
 // Eigener Text des Turniers (Sprache des Teilnehmers, sonst die andere Sprache); null = Standardtext
@@ -897,7 +968,7 @@ function mail_render(array $ev, string $kind, string $lang, array $v): array {
     if ($kind === 'reg') {
         $subj = tl($lang, 'Anmeldung eingegangen: %s', $ev['title']);
         $body = tl($lang, 'Hallo %s,', $v['vorname']) . "\n\n" . tl($lang, 'deine Anmeldung zu „%s“ ist eingegangen. Du stehst auf der Warteliste, bis die Zahlung verbucht ist.', $ev['title']) . "\n\n"
-              . tl($lang, 'Verwendungszweck: %s', $v['verwendungszweck']) . "\n\n" . ($v['zahlungsinfo'] !== '' ? $v['zahlungsinfo'] . "\n\n" : '')
+              . tl($lang, 'Verwendungszweck: %s', $v['verwendungszweck']) . "\n\n" . ($v['betrag'] !== '' ? tl($lang, 'Betrag: %s', $v['betrag']) . "\n\n" : '') . ($v['zahlungsinfo'] !== '' ? $v['zahlungsinfo'] . "\n\n" : '')
               . ($v['paypal'] !== '' ? tl($lang, 'Alternativ per PayPal: %s', $v['paypal']) . "\n\n" : '') . tl($lang, 'Sobald die Zahlung verbucht ist, bekommst du eine Bestätigung.');
     } else {
         $subj = tl($lang, 'Startplatz bestätigt: %s', $ev['title']);
@@ -918,7 +989,7 @@ function event_orga_recipients(array $ev): array {
     return array_values($out);
 }
 function notify_orga(array $ev, string $subject, string $body): void {
-    foreach (event_orga_recipients($ev) as $to) send_mail($to, $subject, $body);
+    foreach (event_orga_recipients($ev) as $to) send_mail($to, $subject, $body, null, (int)$ev['id']);
 }
 
 // ---- Mail an die Teilnehmer:innen bei Datenänderungen / mail to participants when their data changes ----
@@ -957,7 +1028,7 @@ function notify_change(array $ev, int $id, ?array $before): ?string {
           . tl($l, 'deine Anmeldung zu „%s“ (Referenz %s) wurde geändert:', $ev['title'], ref_code((int)$ev['id'], $id)) . "\n\n"
           . implode("\n", $lines) . "\n\n" . tl($l, 'Falls etwas nicht stimmt, wende dich bitte an die Organisationsleitung.')
           . ($reply ? ' (' . $reply . ')' : '') . "\n\n" . tl($l, 'Schöne Grüße') . "\n" . tl($l, 'das Organisationsteam');
-    return send_mail($now['email'], tl($l, 'Änderung deiner Anmeldung: %s', $ev['title']), $body, $reply);
+    return send_mail($now['email'], tl($l, 'Änderung deiner Anmeldung: %s', $ev['title']), $body, $reply, (int)$ev['id']);
 }
 
 // ---- Starter-/Warteliste ------------------------------------------------
@@ -965,6 +1036,18 @@ function notify_change(array $ev, int $id, ?array $before): ?string {
 function entry_weight(array $e): int { return !empty($e['wheelchair']) ? 2 : 1; }
 // Belegte Plätze einer Liste (Rollstuhl zählt doppelt) / places used by a list (wheelchair counts twice)
 function places_used(array $rows): int { $n = 0; foreach ($rows as $r) $n += entry_weight($r); return $n; }
+const LIC_REVOKED = '(zurückgenommen)';
+// Lizenzstatus ohne Klärungsbedarf / licence states that need no confirmation
+function lic_clean(array $e): bool {
+    $s = (string)($e['lic_check'] ?? '');
+    return in_array($s, ['ok', 'auto', 'frei', 'ausland'], true) || ($s === '' && !athletes_available());
+}
+// Darf übernommen werden: geprüft oder bestätigt. Bereits nach ianseo Übertragene bleiben, solange nicht zurückgehalten.
+function lic_ready(array $e): bool {
+    if (!empty($e['lic_ok'])) return true;
+    if (($e['lic_ok_by'] ?? '') === LIC_REVOKED) return false;
+    return !empty($e['en_id']) || lic_clean($e);
+}
 // Starter: bezahlt, in Zahlungsreihenfolge, bis zur Kapazität (0 = unbegrenzt). Bei ÖM/ÖSTM zusätzlich Nachweis verifiziert.
 // Rollstuhlfahrer:innen zählen mit 2 Plätzen: passt ein Platz nicht mehr, kommt die Anmeldung auf die Warteliste.
 // Warteliste: Überhang der Vollständigen, dann bezahlt ohne Nachweis, dann unbezahlt.
@@ -979,6 +1062,8 @@ function lists(int $sid): array {
     $ready = q($sql . ($oem ? "paid=1 AND qual_ok=1" : "paid=1") . " ORDER BY paid_at, id", [$sid])->fetchAll();
     $noProof = $oem ? q($sql . "paid=1 AND qual_ok=0 ORDER BY paid_at, id", [$sid])->fetchAll() : [];
     $unpaid = q($sql . "paid=0 ORDER BY created, id", [$sid])->fetchAll();
+    $noLic = array_values(array_filter($ready, fn($e) => !lic_ready($e)));     // Lizenz noch nicht geklärt
+    $ready = array_values(array_filter($ready, 'lic_ready'));
     $starter = []; $overflow = [];
     if ($cap > 0) {
         $used = 0;
@@ -988,7 +1073,7 @@ function lists(int $sid): array {
             else $overflow[] = $e;
         }
     } else $starter = $ready;
-    return [$starter, array_merge($overflow, $noProof, $unpaid), $cap];
+    return [$starter, array_merge($overflow, $noLic, $noProof, $unpaid), $cap];
 }
 
 // ---- ianseo-Zugriff -----------------------------------------------------
@@ -1168,7 +1253,7 @@ function sync_event(int $eid): array {
                 log_event('ianseo_neu', (int)$ev['id'], (int)$e['id'], $e['lastname'] . ' ' . $e['firstname'] . ', Durchgang ' . $s['no']);
                 $lg = $e['lang'] ?: 'de';
                 [$ms, $mb] = mail_render($ev, 'ok', $lg, mail_vars($ev, $e, $s, ref_code((int)$ev['id'], (int)$e['id']), $lg));
-                send_mail($e['email'], $ms, $mb);
+                send_mail($e['email'], $ms, $mb, null, (int)$ev['id']);
             } catch (Throwable $x) { $msg[] = "{$e['lastname']} {$e['firstname']}: " . $x->getMessage(); }
         }
         foreach ($wl as $e) if ($e['en_id']) {
@@ -1258,8 +1343,11 @@ function split_classes(string $s): array {
 // Liefert [Anzahl Schützen, Anzahl Vereine]
 function import_master(string $path, bool $replace): array {
     // Reihenfolge ist fix, die Überschriften sind egal; die ersten 3 Spalten sind Pflicht
-    $rows = csv_ordered($path, ['license', 'firstname', 'lastname', 'club_code', 'club', 'state_code', 'state', 'sex', 'classes'], 3);
-    $ath = []; $clubs = [];
+    $head = rtrim((string)strtok((string)file_get_contents($path), "\r\n"), ";,\t ");
+    if (max(substr_count($head, ';'), substr_count($head, ','), substr_count($head, "\t")) > 5 && !preg_match('/"[^"]*,[^"]*"/', $head))
+        throw new RuntimeException(t('Zu viele Spalten: Die Schützen-CSV hat jetzt nur noch Lizenznummer; Vorname; Nachname; Vereinsnummer; Geschlecht; Altersklassen.'));
+    $rows = csv_ordered($path, ['license', 'firstname', 'lastname', 'club_code', 'sex', 'classes'], 3);
+    $ath = [];
     // Ohne Spalte "Altersklassen" bleiben beim Ergänzen die bisherigen Werte erhalten
     $old = $replace ? [] : q("SELECT license,classes FROM reg_athletes WHERE classes<>''")->fetchAll(PDO::FETCH_KEY_PAIR);
     foreach ($rows as $r) {
@@ -1267,13 +1355,56 @@ function import_master(string $path, bool $replace): array {
         $code = mb_substr($r['club_code'] ?? '', 0, 20);
         $ath[] = ['license' => mb_substr($r['license'], 0, 25), 'lastname' => mb_substr($r['lastname'], 0, 60), 'firstname' => mb_substr($r['firstname'], 0, 60), 'club_code' => $code, 'sex' => norm_sex($r['sex'] ?? ''),
             'classes' => mb_substr(isset($r['classes']) ? implode(',', split_classes($r['classes'])) : (string)($old[$r['license']] ?? ''), 0, 100)];
-        if ($code !== '' && ($r['club'] ?? '') !== '' && !isset($clubs[$code]))
-            $clubs[$code] = ['code' => $code, 'name' => mb_substr($r['club'], 0, 150), 'short' => mb_substr($r['short'] ?? '', 0, 30), 'state_code' => mb_substr($r['state_code'] ?? '', 0, 10), 'state' => mb_substr($r['state'] ?? '', 0, 60)];
     }
     $na = import_table('reg_athletes', ['license', 'lastname', 'firstname', 'club_code', 'sex', 'classes'], $ath, $replace);
-    $nc = $clubs ? import_table('reg_clubs', ['code', 'name', 'short', 'state_code', 'state'], array_values($clubs), $replace) : 0;
+    $nc = count(array_unique(array_filter(array_column($ath, 'club_code'), fn($c) => $c !== '' && !club_by_code((string)$c))));   // Vereinsnummern ohne Eintrag in der Vereinsliste
     return [$na, $nc];
 }
+// Vereine ergänzen/aktualisieren, nie löschen; der Status bleibt erhalten, wenn keiner mitgeliefert wird
+function clubs_upsert(array $clubs): int {
+    foreach ($clubs as $c)
+        q("INSERT INTO reg_clubs (code,name,short,state_code,state,status) VALUES (?,?,?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name),state_code=VALUES(state_code),state=IF(VALUES(state)='',state,VALUES(state)),status=IF(VALUES(status)='',status,VALUES(status))",
+          [$c['code'], $c['name'], $c['short'] ?? '', $c['state_code'], $c['state'], $c['status'] ?? '']);
+    return count($clubs);
+}
+function import_clubs(string $path): int {
+    $list = [];
+    if (str_contains((string)file_get_contents($path), "\0")) throw new RuntimeException(t('Die Datei enthält Binärdaten (Logos). Bitte nur die Vereinsspalten exportieren.'));
+    foreach (csv_ordered($path, ['code', 'name', 'state_code', 'status', 'state'], 2) as $r) {
+        if ($r['code'] === '' || $r['name'] === '') continue;
+        $list[] = ['code' => mb_substr($r['code'], 0, 20), 'name' => mb_substr($r['name'], 0, 150), 'state_code' => mb_substr($r['state_code'] ?? '', 0, 10),
+            'state' => mb_substr($r['state'] ?? '', 0, 60), 'status' => mb_substr($r['status'] ?? '', 0, 20)];
+    }
+    return clubs_upsert($list);
+}
+
+// ---- Vereinslogos: uploads/club-<Vereinsnummer>.png|jpg ----
+function club_logo(string $code): string {
+    if (!preg_match('/^[0-9A-Za-z]{1,20}$/', $code)) return '';
+    foreach (['png', 'jpg'] as $x)
+        if (is_file(__DIR__ . "/uploads/club-$code.$x"))
+            return '<img src="uploads/club-' . $code . '.' . $x . '" alt="" loading="lazy" style="width:36px;height:24px;object-fit:contain;vertical-align:middle;margin-right:.4rem">';
+    return '';
+}
+// ZIP mit Dateien wie 429.png; andere Namen (z. B. 101_alt.jpg) werden übersprungen
+function import_club_logos(string $path): int {
+    if (!class_exists('ZipArchive')) throw new RuntimeException('PHP zip fehlt.');
+    $zip = new ZipArchive();
+    if ($zip->open($path) !== true) throw new RuntimeException(t('Keine gültige ZIP-Datei.'));
+    $dir = __DIR__ . '/uploads';
+    if (!is_dir($dir)) mkdir($dir, 0755, true);
+    $n = 0;
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        if (!preg_match('/^(\d{1,20})\.(png|jpe?g)$/i', basename((string)$zip->getNameIndex($i)), $m) || ($zip->statIndex($i)['size'] ?? 0) > 2097152) continue;
+        $data = (string)$zip->getFromIndex($i);
+        $ext = [IMAGETYPE_PNG => 'png', IMAGETYPE_JPEG => 'jpg'][(@getimagesizefromstring($data) ?: [2 => 0])[2]] ?? null;
+        if (!$ext) continue;
+        @unlink("$dir/club-{$m[1]}." . ($ext === 'png' ? 'jpg' : 'png'));
+        if (file_put_contents("$dir/club-{$m[1]}.$ext", $data) !== false) $n++;
+    }
+    return $n;
+}
+
 // ---- Anmeldungen: Import (Format = Export) ----------------------------------------
 function parse_date(string $s): ?string {
     $s = trim($s); if ($s === '' || str_starts_with($s, '0000')) return null;
@@ -1596,6 +1727,20 @@ function athlete_sync_event(int $eid): string {
     }
     return ($failed ? t('%d nicht geprüft (Lizenzquelle nicht erreichbar), bitte später wiederholen.', $failed) . ' ' : '') . t('Abgleich fertig: %d geprüft, %d Lizenz automatisch zugeordnet, %d Lizenz nicht in Liste, %d Name abweicht, %d Verein abweicht, %d Geschlecht abweicht, %d lizenzfrei/Ausland.', $cnt['ok'], $cnt['auto'], $cnt['unbekannt'], $cnt['abweichend'], $cnt['verein'], $cnt['geschlecht'], $cnt['frei']) . ($cnt['klasse'] ? ' ' . t('%d Altersklasse nicht erlaubt.', $cnt['klasse']) : '');
 }
+// Nach dem Lizenzabgleich: nicht mehr gelistete (und nicht händisch bestätigte) Starter aus ianseo nehmen.
+// Wer dort schon Ergebnisse hat, bleibt und wird gemeldet. Rückgabe: [Anzahl, Meldungen]
+function remove_unlisted(array $ev): array {
+    $n = 0; $msg = [];
+    foreach (q("SELECT * FROM reg_entries WHERE event_id=? AND en_id IS NOT NULL AND lic_check='unbekannt' AND lic_ok=0", [$ev['id']])->fetchAll() as $r) {
+        try {
+            ianseo_remove((int)$ev['to_id'], (int)$r['en_id']);
+            q("UPDATE reg_entries SET en_id=NULL WHERE id=?", [$r['id']]);
+            log_event('ianseo_entfernt', (int)$ev['id'], (int)$r['id'], $r['lastname'] . ' ' . $r['firstname'] . ' (nicht in Schützenliste)');
+            $n++;
+        } catch (Throwable $x) { $msg[] = $r['lastname'] . ' ' . $r['firstname'] . ': ' . $x->getMessage(); }
+    }
+    return [$n, $msg];
+}
 // Verein der Anmeldung durch den Verein der Schützenliste ersetzen (nur nach Bestätigung im Backend), ianseo wird mit aktualisiert.
 // Rückgabe: true, wenn etwas geändert wurde.
 // Replace the club of a registration with the one from the athlete list (back office, after confirmation), ianseo is updated too.
@@ -1779,7 +1924,7 @@ function send_mass(array $ev, array $entries, array $tpl, ?string $replyTo, bool
         $vars = mail_vars($ev, $e, $session, ref_code((int)$ev['id'], (int)$e['id']), $lang);
         $subject = mail_free((string)$tpl[$lang]['s'], $vars);
         $subject = trim(str_replace(["\r", "\n"], ' ', $subject));
-        $err = send_mail($to, $subject, mail_free((string)$tpl[$lang]['b'], $vars), $replyTo);
+        $err = send_mail($to, $subject, mail_free((string)$tpl[$lang]['b'], $vars), $replyTo, (int)$ev['id']);
         $ok = $err === null || str_starts_with($err, t('Mail wurde per mail() gesendet')) || str_starts_with($err, t('Mail gesendet, aber'));
         if ($ok) $sent++;
         else $errors[] = $name . ' (' . $to . '): ' . $err;

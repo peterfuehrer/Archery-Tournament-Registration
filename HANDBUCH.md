@@ -1,5 +1,5 @@
 # Handbuch Turnier-Anmeldeplattform
-RevStand 20261225-v9
+RevStand 20270102-v10.3
 
 ## 1. Für Teilnehmer
 1. Turnier in der Liste wählen und **Jetzt anmelden** öffnen.
@@ -8,7 +8,9 @@ RevStand 20261225-v9
 4. Bei ÖM/ÖSTM wird der Nachweis automatisch geprüft. Nur wenn das nicht gelingt, die fehlenden Turniere händisch eintragen.
 5. Zustimmen und verbindlich anmelden.
 
-Du stehst zuerst auf der **Warteliste**. Nach verbuchter Zahlung (bei ÖM/ÖSTM auch bestätigtem Nachweis) rückst du in die Starterliste, sofern Platz ist.
+Du stehst zuerst auf der **Warteliste**. Nach verbuchter Zahlung (bei ÖM/ÖSTM auch bestätigtem Nachweis) rückst du in die Starterliste, sofern Platz ist. „Lizenzprüfung offen“ heißt: Die Organisation muss deine Lizenz noch bestätigen.
+
+Die Seite funktioniert auch am Handy und Tablet.
 
 **Mehrfach starten:** Pro Turnier ist jede Bogen- und Altersklasse nur einmal möglich, auch in anderen Durchgängen. Für einen weiteren Start die Gästewertung (Altersklasse G) verwenden, sofern das Turnier sie anbietet. Jede Anmeldung ist einzeln zu bezahlen.
 
@@ -35,6 +37,10 @@ Anmelden unter `admin.php`; „Passwort vergessen“ sendet einen Link (1 Stunde
 
 ## 4. Anmeldungen verwalten
 - Suchen und filtern nach Durchgang, Klassen, Zahlung, Status.
+- **Spalte Lizenz:** „geprüft“ ist bereit für die Übernahme. Bei anderen Hinweisen (z. B. „nicht in Schützenliste“) bleibt die Person trotz Zahlung auf der Warteliste:
+  1. Daten prüfen; bei „Verein weicht ab“ gegebenenfalls **Verein übernehmen**.
+  2. **Lizenz bestätigen**. Bei ÖM/ÖSTM wird ein automatisch gefundener Nachweis mitbestätigt (nur Auswertung/Administrator).
+  3. Rückgängig: **bestätigt ✓ (zurücknehmen)**. Den Nachweis zurückzunehmen, um jemanden zurückzuhalten, ist nicht mehr nötig.
 - **Als bezahlt markieren** rückt nach und überträgt Starter nach ianseo.
 - **Nachweis bestätigen** (ÖM/ÖSTM, nur Auswertung und Administrator). **Nachweise automatisch prüfen** nach einem neuen Import.
 - **Bearbeiten:** Teilnehmer erhalten bei Änderungen eine E-Mail.
@@ -44,7 +50,7 @@ Anmelden unter `admin.php`; „Passwort vergessen“ sendet einen Link (1 Stunde
 
 ## 5. Administration
 - **Teilnahmen:** unter Stammdaten als CSV importieren (ÖM/ÖSTM-Nachweis).
-- **Stammdaten:** CSV (feste Spaltenreihenfolge, Überschriften beliebig) mit Lizenznummer, Vorname, Nachname, Verein(snummer), Bundesland, optional Geschlecht und Altersklassen.
+- **Stammdaten:** CSV (feste Spaltenreihenfolge, Überschriften beliebig) mit Lizenznummer, Vorname, Nachname, Vereinsnummer, optional Geschlecht und Altersklassen. Vereine und Bundesländer kommen aus der eigenen Vereinsliste, Logos als ZIP.
 - **Einstellungen:** Titel und Logo, Lizenzquelle (CSV, SQL, API), automatisches Ausfüllen, Foto-/Filmzustimmung, Impressum, Datenschutz, Mailserver, Quellcode-Link.
 - **Benutzer:** anlegen, Rolle vergeben, löschen.
 
@@ -57,3 +63,13 @@ Anmelden unter `admin.php`; „Passwort vergessen“ sendet einen Link (1 Stunde
 | Änderungen nach Upload nicht sichtbar | Diagnose → OPcache leeren |
 | Starter fehlt in ianseo | Zahlung, Nachweis, Kapazität prüfen; abgleichen |
 | „bereits angemeldet“ | gleiche Person, Bogen- und Altersklasse im Turnier; Klasse G nutzen |
+
+## Danke
+Besonderer Dank an **Helmut Pöll** für den fachlichen Input, die Überlegungen zu Usability und Optik und dafür, dass er während der Grundentwicklung Daten zur Verfügung gestellt hat. Ohne ihn wäre das System so nicht zustande gekommen.
+
+## Neu in v10.3
+- Die Turnierübersicht zeigt den ianseo-Turniercode.
+- **Schützenabgleich:** Wer nicht mehr in der Liste steht (und nicht händisch bestätigt ist), wird aus ianseo entfernt, sofern noch keine Ergebnisse vorliegen.
+- Starter ohne ianseo-Eintrag haben den Button **In ianseo übernehmen** (gleicht das ganze Turnier ab).
+- Eigener Mailserver je Turnier: Turnier → Einstellungen → „Eigener Mailserver“, mit Testmail.
+- Lizenz: MIT. Quellcode auf Anfrage.

@@ -1,7 +1,9 @@
 <?php
-/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – GNU AGPLv3 (OSI-approved), siehe LICENSE – RevStand 20261223-v4 */
-// AGPLv3 §13: bietet allen Nutzern den vollständigen Quellcode dieser Version zum Download an (ohne config.php und Uploads).
+/* Turnier-Anmeldeplattform für ianseo – Copyright (C) 2026 Peter Führer – MIT-Lizenz, siehe LICENSE – RevStand 20270102-v10.3 */
+// Quellcode dieser Installation als ZIP (ohne config.php und Uploads), nur für Administratoren.
 declare(strict_types=1);
+require __DIR__ . '/lib.php';
+if (!is_admin()) deny();
 if (!class_exists('ZipArchive')) { http_response_code(501); exit('ZipArchive (PHP-Erweiterung zip) ist nicht verfügbar – Quellcode siehe LICENSE/README bzw. beim Betreiber anfragen.'); }
 $root = __DIR__;
 $files = ['LICENSE', 'README.txt', 'HANDBUCH.md', 'config.sample.php', 'style.css', 'lang_en.php'];
